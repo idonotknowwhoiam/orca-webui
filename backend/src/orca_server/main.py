@@ -1,0 +1,63 @@
+from contextlib import asynccontextmanager
+import logging
+import os
+from pathlib import Path
+
+from fastapi import FastAPI, Request
+from fastapi.responses import FileResponse
+from fastapi.staticfiles import StaticFiles
+from sqlalchemy.exc import SQLAlchemyError
+
+from orca_server.api import health, session
+from orca_server.api.errors import error_response, register_errors
+from orca_server.auth.identity import sync_identities
+from orca_server.config import ConfigError, Settings, load_settings
+from orca_server.db import create_db_engine, session_factory
+
+logger = logging.getLogger(__name__)
+
+
+def create_app(settings: Settings | None = None, static_root: Path | None = None) -> FastAPI:
+    @asynccontextmanager
+    async def lifespan(app: FastAPI):
+        try:
+            app.state.settings = settings or load_settings()
+            app.state.engine = create_db_engine(app.state.settings)
+            app.state.sessions = session_factory(app.state.engine)
+            app.state.login_limiter = session.LoginLimiter()
+            with app.state.sessions.begin() as db:
+                sync_identities(db, app.state.settings)
+        except (ConfigError, SQLAlchemyError, OSError):
+            logger.error("Server initialization failed; check configuration and database migration")
+            if hasattr(app.state, "engine"):
+                app.state.engine.dispose()
+            raise RuntimeError("Server initialization failed") from None
+        try:
+            yield
+        finally:
+            app.state.engine.dispose()
+
+    app = FastAPI(title="ORCA WebUI", version="1", lifespan=lifespan)
+    register_errors(app)
+    app.include_router(health.router, prefix="/api/v1")
+    app.include_router(session.router, prefix="/api/v1")
+    root = (static_root or Path(os.environ.get("ORCA_STATIC_ROOT", "frontend/dist"))).resolve()
+    if (root / "assets").is_dir():
+        app.mount("/assets", StaticFiles(directory=root / "assets"), name="assets")
+
+    @app.exception_handler(404)
+    async def spa(request: Request, _error):
+        path = request.url.path
+        index = root / "index.html"
+        if (
+            request.method == "GET"
+            and path != "/api" and not path.startswith(("/api/", "/assets/"))
+            and index.is_file()
+        ):
+            return FileResponse(index, headers={"Cache-Control": "no-cache"})
+        return error_response(404, "not_found", "Resource not found")
+
+    return app
+
+
+app = create_app()

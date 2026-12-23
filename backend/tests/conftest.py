@@ -45,3 +45,31 @@ def api_client():
         return TestClient(app, base_url="https://orca.test", **kwargs)
 
     return client
+
+
+@pytest.fixture
+def settings(database_url, file_root):
+    from orca_server.config import Settings, token_hash
+    from pwdlib import PasswordHash
+
+    password_hash = PasswordHash.recommended()
+    return Settings.model_validate({
+        "server": {"public_origin": "https://orca.test", "file_root": file_root},
+        "database": {"url": database_url},
+        "users": [
+            {"username": "alice", "password_hash": password_hash.hash("alice-password")},
+            {"username": "bob", "password_hash": password_hash.hash("bob-password")},
+        ],
+        "computers": [
+            {"name": "node-one", "token_hash": token_hash("token-one")},
+            {"name": "node-two", "token_hash": token_hash("token-two")},
+        ],
+    })
+
+
+@pytest.fixture
+def migrated(settings):
+    from orca_server.db import migrate
+
+    migrate(settings)
+    return settings

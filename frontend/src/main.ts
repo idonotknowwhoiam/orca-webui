@@ -1,3 +1,11 @@
-import { createApp, h } from 'vue'
+import { createApp } from 'vue'
+import PrimeVue from 'primevue/config'
+import Aura from '@primeuix/themes/aura'
+import App from './App.vue'
+import { router } from './router'
+import './style.css'
 
-createApp({ render: () => h('main', 'ORCA WebUI') }).mount('#app')
+createApp(App)
+  .use(PrimeVue, { theme: { preset: Aura, options: { darkModeSelector: false } } })
+  .use(router)
+  .mount('#app')

@@ -1,0 +1,42 @@
+from uuid import UUID
+
+import pytest
+
+from orca_server.files.paths import PathError, canonical_path, open_regular, resolve_reference, storage_key, validate_tree
+
+
+@pytest.mark.parametrize("path", ["", "/etc/passwd", "C:x", "a\\b", "a//b", "a/./b", "a/../b", "a/", "a\x00b"])
+def test_rejects_unsafe_path(path):
+    with pytest.raises(PathError):
+        canonical_path(path)
+
+
+def test_canonical_relative_paths():
+    assert canonical_path("folder/геометрия.xyz") == "folder/геометрия.xyz"
+    assert resolve_reference("folder/main.inp", "../input.xyz") == "input.xyz"
+    with pytest.raises(PathError):
+        resolve_reference("folder/main.inp", "../../escape")
+    with pytest.raises(PathError):
+        validate_tree(["folder", "folder/main.inp"])
+    with pytest.raises(PathError):
+        validate_tree(["a", "a"])
+    validate_tree(["one/a", "two/a"])
+    assert storage_key(UUID("12345678-1234-1234-1234-123456789abc")) == "objects/12/12345678-1234-1234-1234-123456789abc"
+
+
+def test_read_requires_regular_unlinked_file(tmp_path):
+    (tmp_path / "folder").mkdir()
+    file = tmp_path / "folder" / "file"
+    file.write_bytes(b"content")
+    with open_regular(tmp_path, "folder/file") as stream:
+        assert stream.read() == b"content"
+    (tmp_path / "link").symlink_to(file)
+    (tmp_path / "alias").symlink_to(tmp_path / "folder", target_is_directory=True)
+    for path in ("link", "alias/file", "folder"):
+        with pytest.raises(PathError):
+            with open_regular(tmp_path, path):
+                pass
+    (tmp_path / "hard").hardlink_to(file)
+    with pytest.raises(PathError):
+        with open_regular(tmp_path, "folder/file"):
+            pass
