@@ -82,6 +82,9 @@ def patch_job(db: Session, job: Job, actor: User, updates: dict) -> None:
             if not value.lower().endswith(".inp") or value not in {entry.relative_path for entry, _ in entries(db, job.draft_manifest_id)}:
                 raise ApiError(422, "invalid_input", "Select an existing .inp file")
         setattr(job, key, value)
+    from orca_server.jobs.dependencies import validate_targets
+
+    validate_targets(db, job)
     touch_job(job)
     audit(db, actor.id, "job", job.id, "edit_draft", fields=list(updates))
 
@@ -103,6 +106,7 @@ def project_info(db: Session, project: Project) -> dict:
 
 def job_info(db: Session, job: Job) -> dict:
     from orca_server.jobs.attempts import summary
+    from orca_server.jobs.dependencies import dependencies, dependency_info, readiness
 
     project = get_project(db, job.project_id)
     attempts = db.scalars(select(Attempt).where(Attempt.job_id == job.id).order_by(Attempt.number)).all()
@@ -115,18 +119,19 @@ def job_info(db: Session, job: Job) -> dict:
         "queue_position": job.queue_position, "archived_at": job.archived_at,
         "latest_attempt_id": job.latest_attempt_id, "main_input_path": job.main_input_path,
         "draft_manifest_id": job.draft_manifest_id, "frozen_manifest_id": job.frozen_manifest_id,
-        "prepared_manifest_id": job.prepared_manifest_id, "dependencies": [], "attempts": [summary(attempt) for attempt in attempts],
-        "stop_pending": bool(attempts and attempts[-1].stop_command_id and attempts[-1].finalized_at is None), "block_reason": None,
+        "prepared_manifest_id": job.prepared_manifest_id, "dependencies": [dependency_info(item) for item in dependencies(db, job.id)], "attempts": [summary(attempt) for attempt in attempts],
+        "stop_pending": bool(attempts and attempts[-1].stop_command_id and attempts[-1].finalized_at is None), "block_reason": readiness(db, job)[1] if job.state in ("waiting_dependency", "blocked") else None,
     }
 
 
 def input_info(db: Session, job: Job) -> dict:
     from orca_server.files.transfers import transfer_info
+    from orca_server.jobs.dependencies import dependencies, dependency_info
 
     return {
         "revision": job.revision, "main_input_path": job.main_input_path, "frozen": job.state != "draft",
         "uploaded_entries": [entry_info(entry, blob) for entry, blob in entries(db, job.frozen_manifest_id or job.draft_manifest_id)],
         "prepared_entries": [entry_info(entry, blob) for entry, blob in entries(db, job.prepared_manifest_id)] if job.prepared_manifest_id else None,
-        "dependencies": [],
+        "dependencies": [dependency_info(item) for item in dependencies(db, job.id)],
         "pending_transfers": [transfer_info(transfer) for transfer in pending_transfers(db, job.id)],
     }

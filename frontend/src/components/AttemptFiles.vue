@@ -24,7 +24,7 @@ async function read(entry: FileEntry, more = false) {
   <div class="panel">
     <h2>Подготовленные входные файлы</h2>
     <div v-for="entry in files?.prepared_input_entries ?? []" :key="entry.id" class="file-row">
-      <strong>{{ entry.relative_path }}</strong><span>{{ bytesLabel(entry.size_bytes) }}</span>
+      <strong>{{ entry.relative_path }}</strong><span v-if="entry.provenance" class="muted">Источник {{ entry.provenance.source_path }} · {{ entry.provenance.source_attempt_uuid }}</span><span>{{ bytesLabel(entry.size_bytes) }}</span>
       <Button label="Просмотр" text size="small" @click="read(entry)" /><a class="table-link" :href="url(entry.id)" download>Скачать</a>
     </div>
     <h2>Результаты</h2>

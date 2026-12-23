@@ -31,6 +31,8 @@ def submit(db: Session, storage: Storage, job: Job, actor: User, revision: int, 
     frozen = clone_input(db, job.draft_manifest_id, job.id, "frozen", job.main_input_path)
     job.frozen_manifest_id = frozen.id
     enqueue(db, job, computer_id)
+    from orca_server.jobs.dependencies import readiness
+    job.state = readiness(db, job)[0]
     touch_job(job)
     audit(db, actor.id, "job", job.id, "submit", computer_id=str(computer_id))
 
@@ -141,6 +143,8 @@ def cancel(db: Session, job: Job, actor: User, revision: int) -> None:
         renumber(waiting_jobs(db, computer.id))
         computer.queue_revision += 1
         audit(db, actor.id, "job", job.id, "cancel")
+        from orca_server.jobs.dependencies import refresh_dependents
+        refresh_dependents(db, job.id)
         return
     attempt = db.get(Attempt, job.latest_attempt_id) if job.latest_attempt_id else None
     if attempt is not None and attempt.stop_command_id is not None and attempt.finalized_at is None:
@@ -160,3 +164,5 @@ def retry(db: Session, job: Job, actor: User, revision: int) -> None:
     enqueue(db, job, job.computer_id)
     touch_job(job)
     audit(db, actor.id, "job", job.id, "retry", previous_attempt_id=str(job.latest_attempt_id))
+    from orca_server.jobs.dependencies import refresh_dependents
+    refresh_dependents(db, job.id)

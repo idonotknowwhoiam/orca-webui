@@ -6,11 +6,15 @@ export interface Page<T> {
 }
 export interface Project { id: string; name: string; description: string | null; job_count: number }
 export { computers, type Computer } from './computers'
-export interface FileEntry { id: string; relative_path: string; size_bytes: number; sha256: string; kind: string }
+export interface DependencyItem { source_job_id: string; source_path: string; target_path: string }
+export interface Dependency extends Omit<DependencyItem, 'source_job_id'> { id: string; source_job_id: string | null; source_job_uuid: string; source_job_label: string; canonical_target_path: string }
+export interface BlockReason { source_job_id: string; source_path: string; code: string; message: string }
+export interface Provenance { source_job_uuid: string; source_attempt_uuid: string; source_path: string; source_digest: string }
+export interface FileEntry { id: string; relative_path: string; size_bytes: number; sha256: string; kind: string; provenance?: Provenance }
 export interface Transfer { transfer_id: string; client_transfer_id: string; relative_path: string; size_bytes: number
   sha256: string; committed_offset: number; state: string; published_revision: number | null }
 export interface InputInfo { revision: number; main_input_path: string | null; frozen: boolean
-  uploaded_entries: FileEntry[]; prepared_entries: FileEntry[] | null; pending_transfers: Transfer[] }
+  uploaded_entries: FileEntry[]; prepared_entries: FileEntry[] | null; pending_transfers: Transfer[]; dependencies: Dependency[] }
 export interface Attempt {
   id: string; number: number; job_id: string; state: string; computer_id: string; orca_version: string | null; stop_pending: boolean
   started_at: string | null; finalized_at: string | null; technical_status: string | null
@@ -20,7 +24,7 @@ export interface Job {
   id: string; title: string; project_id: string; project_name: string; state: string
   revision: number; computer_id: string | null; main_input_path: string | null; latest_attempt_id: string | null
   author: { id: string; username: string }; created_at: string; attempts: Attempt[]
-  queue_position: number | null; stop_pending: boolean; archived_at: string | null
+  queue_position: number | null; stop_pending: boolean; archived_at: string | null; dependencies: Dependency[]; block_reason: BlockReason | null
 }
 export const statusLabels: Record<string, string> = {
   draft: 'Черновик', queued: 'В очереди', waiting_dependency: 'Ожидание зависимостей', blocked: 'Заблокирован',
@@ -50,3 +54,5 @@ export const submitJob = (id: string, revision: number, computer_id: string) => 
 export const inputFileUrl = (id: string, entry: string) => `/api/v1/jobs/${id}/input/files/${entry}`
 
 export const retryJob = (job: Job) => api<Job>(`/jobs/${job.id}/retry`, body('POST', { revision: job.revision }))
+
+export const replaceDependencies = (id: string, revision: number, items: DependencyItem[]) => api<Job>(`/jobs/${id}/dependencies`, body('PUT', { revision, items }))

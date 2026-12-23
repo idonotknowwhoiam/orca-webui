@@ -39,14 +39,17 @@ def stop_info(attempt: Attempt) -> dict | None:
 def reserve(db: Session, computer: Computer) -> Attempt | None:
     if not computer.active or computer.queue_paused or computer.reconciliation_required:
         return None
-    job = db.scalar(
-        select(Job).where(Job.computer_id == computer.id, Job.state == "queued")
-        .order_by(Job.queue_position).limit(1).with_for_update()
-    )
+    from orca_server.jobs.dependencies import readiness, refresh_waiting
+    from orca_server.jobs.queue import renumber, waiting_jobs
+
+    waiting = waiting_jobs(db, computer.id)
+    refresh_waiting(db, waiting)
+    job = next((item for item in waiting if item.state == "queued"), None)
     if job is None:
         return None
     if job.prepared_manifest_id is None:
-        prepared = clone_input(db, job.frozen_manifest_id, job.id, "prepared", job.main_input_path)
+        _, _, aliases = readiness(db, job)
+        prepared = clone_input(db, job.frozen_manifest_id, job.id, "prepared", job.main_input_path, aliases)
         job.prepared_manifest_id = prepared.id
     number = db.scalar(select(func.coalesce(func.max(Attempt.number), 0)).where(Attempt.job_id == job.id)) + 1
     attempt = Attempt(job_id=job.id, number=number, computer_id=computer.id,
@@ -59,8 +62,6 @@ def reserve(db: Session, computer: Computer) -> Attempt | None:
     job.state = "preparing"
     job.queue_position = None
     touch_job(job)
-    from orca_server.jobs.queue import renumber, waiting_jobs
-
     db.flush()
     renumber(waiting_jobs(db, computer.id))
     computer.queue_revision += 1

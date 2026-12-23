@@ -9,6 +9,7 @@ from orca_server.files.manifests import entries
 from orca_server.files.paths import PathError, resolve_reference
 from orca_server.files.storage import Storage
 from orca_server.models.jobs import Job
+from orca_server.jobs.dependencies import dependencies, validate_targets
 
 REFERENCE_PATTERNS = (
     re.compile(r'^\s*\*\s*xyzfile\s+[+-]?\d+\s+\d+\s+("[^"]+"|\S+)', re.I),
@@ -18,6 +19,8 @@ REFERENCE_PATTERNS = (
 
 def validate_input(db: Session, storage: Storage, job: Job) -> None:
     available = {entry.relative_path: blob for entry, blob in entries(db, job.draft_manifest_id)}
+    validate_targets(db, job)
+    declared_paths = set(available) | {item.canonical_target_path for item in dependencies(db, job.id)}
     main = job.main_input_path
     if main is None or not main.lower().endswith(".inp") or main not in available:
         raise ApiError(422, "main_input_required", "Select a saved .inp file")
@@ -39,5 +42,5 @@ def validate_input(db: Session, storage: Storage, job: Job) -> None:
                     path = resolve_reference(main, reference)
                 except PathError:
                     raise ApiError(422, "unsafe_input_reference", "Input reference escapes the working tree", {"reference": reference}) from None
-                if path not in available:
+                if path not in declared_paths:
                     raise ApiError(422, "missing_input_reference", "Referenced input file is missing", {"reference": reference})

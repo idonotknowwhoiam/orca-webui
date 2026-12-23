@@ -130,6 +130,9 @@ def remove_input(job_id: UUID, entry_id: UUID, data: Revision, request: Request,
         remove_draft_entry(db, job.draft_manifest_id, entry_id)
         if entry.relative_path == job.main_input_path:
             job.main_input_path = None
+        from orca_server.jobs.dependencies import validate_targets
+        db.flush()
+        validate_targets(db, job)
         touch_job(job)
         audit(db, user.id, "job", job.id, "remove_input", relative_path=entry.relative_path)
         return {"revision": job.revision}
@@ -140,7 +143,7 @@ def download_input(job_id: UUID, entry_id: UUID, request: Request, _user: User =
     with request.app.state.sessions.begin() as db:
         job = get_job(db, job_id)
         entry = db.get(ManifestEntry, entry_id)
-        if entry is None or entry.manifest_id != (job.frozen_manifest_id or job.draft_manifest_id):
+        if entry is None or entry.manifest_id not in {job.frozen_manifest_id or job.draft_manifest_id, job.prepared_manifest_id}:
             raise ApiError(404, "entry_not_found", "File not found")
         blob = db.get(FileBlob, entry.blob_id)
         return FileResponse(storage(request).blob_path(blob.id), filename=PurePosixPath(entry.relative_path).name,

@@ -11,7 +11,7 @@ from orca_server.api.input import read_chunk, storage
 from orca_server.auth.dependencies import agent_computer, bind_installation, installed_computer
 from orca_server.db import queue_lock
 from orca_server.files.logs import append_log, get_log, log_object_id, seal_log
-from orca_server.files.manifests import input_descriptor
+from orca_server.files.manifests import entries, entry_info, input_descriptor
 from orca_server.files.transfers import append_chunk, get_transfer, transfer_info
 from orca_server.jobs import attempts, dispatch, finalize
 from orca_server.models.identity import Computer
@@ -131,7 +131,8 @@ def input_manifest(attempt_id: UUID, request: Request, computer: Computer = Depe
         attempt = attempts.get_attempt(db, attempt_id, computer)
         manifest = db.get(Manifest, attempt.prepared_manifest_id)
         job = db.get(Job, attempt.job_id)
-        return {**input_descriptor(db, manifest, job.main_input_path), "digest": manifest.digest, "provenance": []}
+        return {**input_descriptor(db, manifest, job.main_input_path), "digest": manifest.digest,
+                "provenance": [entry_info(entry, blob) for entry, blob in entries(db, manifest.id) if entry.source_job_uuid]}
 
 
 @router.get("/attempts/{attempt_id}/input-files/{entry_id}")

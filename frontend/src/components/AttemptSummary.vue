@@ -34,6 +34,7 @@ async function retry() {
       <Button v-else-if="!job.stop_pending && ['queued', 'waiting_dependency', 'blocked', 'preparing', 'running'].includes(job.state)"
         :label="['preparing', 'running'].includes(job.state) ? 'Остановить' : 'Отменить'" severity="danger" outlined :loading="busy" @click="cancel" />
     </div>
+    <p v-if="job.block_reason" class="error-message">{{ job.block_reason.message }}</p>
     <p v-if="job.stop_pending" class="muted">Остановка запрошена. Ожидание сохранения результатов.</p>
     <div v-if="error" role="alert" class="error-message">{{ error }}</div>
     <dl class="details-grid">

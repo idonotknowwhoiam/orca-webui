@@ -36,8 +36,12 @@ def entries(db: Session, manifest_id: UUID | None):
 
 
 def entry_info(entry: ManifestEntry, blob: FileBlob) -> dict:
-    return {"id": entry.id, "relative_path": entry.relative_path, "kind": entry.file_kind,
+    info = {"id": entry.id, "relative_path": entry.relative_path, "kind": entry.file_kind,
             "size_bytes": blob.size_bytes, "sha256": blob.sha256}
+    if entry.source_job_uuid is not None:
+        info["provenance"] = {"source_job_uuid": entry.source_job_uuid, "source_attempt_uuid": entry.source_attempt_uuid,
+                              "source_path": entry.source_path, "source_digest": entry.source_digest}
+    return info
 
 
 def input_descriptor(db: Session, manifest: Manifest, main_input_path: str) -> dict:
@@ -58,9 +62,11 @@ def result_descriptor(declared_entries: list[dict], diagnostics: list[dict]) -> 
     }
 
 
-def clone_input(db: Session, source_id: UUID, job_id: UUID, kind: str, main_input_path: str) -> Manifest:
+def clone_input(db: Session, source_id: UUID, job_id: UUID, kind: str, main_input_path: str, aliases: list[dict] | None = None) -> Manifest:
     source = entries(db, source_id)
-    lock_blobs(db, (blob.id for _, blob in source))
+    aliases = aliases or []
+    validate_tree([entry.relative_path for entry, _ in source] + [alias["relative_path"] for alias in aliases])
+    lock_blobs(db, [blob.id for _, blob in source] + [alias["blob_id"] for alias in aliases])
     manifest = Manifest(id=uuid4(), kind=kind, job_id=job_id)
     db.add(manifest)
     db.flush()
@@ -70,6 +76,8 @@ def clone_input(db: Session, source_id: UUID, job_id: UUID, kind: str, main_inpu
             source_job_uuid=entry.source_job_uuid, source_attempt_uuid=entry.source_attempt_uuid,
             source_path=entry.source_path, source_digest=entry.source_digest,
         ))
+    for alias in aliases:
+        db.add(ManifestEntry(manifest_id=manifest.id, file_kind="input", **alias))
     db.flush()
     manifest.digest = canonical_digest(input_descriptor(db, manifest, main_input_path))
     manifest.sealed_at = utcnow()

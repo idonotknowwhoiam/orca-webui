@@ -58,7 +58,8 @@ def list_attempts(job_id: UUID, request: Request, cursor: int | None = Query(Non
 def detail(attempt_id: UUID, request: Request, _user: User = Depends(browser_user)):
     with request.app.state.sessions.begin() as db:
         attempt = get_attempt(db, attempt_id)
-        return {**summary(attempt), "checks": checks(db, attempt.id), "provenance": [],
+        return {**summary(attempt), "checks": checks(db, attempt.id),
+                "provenance": [entry_info(entry, blob) for entry, blob in entries(db, attempt.prepared_manifest_id) if entry.source_job_uuid],
                 "elapsed_seconds": elapsed(attempt), "last_update": attempt.process_finished_at or attempt.started_at or attempt.reserved_at,
                 "final_metrics": []}
 

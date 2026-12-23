@@ -87,6 +87,7 @@ def job_detail(job_id: UUID, request: Request, _user: User = Depends(browser_use
 @router.patch("/jobs/{job_id}/draft")
 def update_draft(job_id: UUID, data: DraftPatch, request: Request, user: User = Depends(browser_user)):
     with request.app.state.sessions.begin() as db:
+        queue_lock(db)
         job = get_job(db, job_id, lock=True)
         require_draft(job, data.revision)
         patch_job(db, job, user, data.model_dump(exclude_unset=True, exclude={"revision"}))
@@ -131,4 +132,26 @@ def retry_job(job_id: UUID, data: Revision, request: Request, user: User = Depen
         queue_lock(db)
         job = get_job(db, job_id, lock=True)
         retry(db, job, user, data.revision)
+        return job_info(db, job)
+
+
+class DependencyItem(BaseModel):
+    source_job_id: UUID
+    source_path: str = Field(min_length=1, max_length=4096)
+    target_path: str = Field(min_length=1, max_length=4096)
+
+
+class DependencySet(Revision):
+    items: list[DependencyItem]
+
+
+@router.put("/jobs/{job_id}/dependencies")
+def update_dependencies(job_id: UUID, data: DependencySet, request: Request, user: User = Depends(browser_user)):
+    from orca_server.jobs.dependencies import replace_dependencies
+
+    with request.app.state.sessions.begin() as db:
+        queue_lock(db)
+        job = get_job(db, job_id, lock=True)
+        replace_dependencies(db, job, user, data.revision, data.items)
+        db.flush()
         return job_info(db, job)

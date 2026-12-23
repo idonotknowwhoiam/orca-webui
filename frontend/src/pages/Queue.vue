@@ -119,7 +119,7 @@ onBeforeUnmount(() => { stopped = true; clearTimeout(timer); controller?.abort()
         <Column field="queue_position" header="Позиция" />
         <Column header="Расчёт"><template #body="{ data }"><RouterLink :to="`/jobs/${data.id}`" class="table-link">{{ data.title }}</RouterLink></template></Column>
         <Column field="project_name" header="Проект" />
-        <Column header="Состояние"><template #body="{ data }">{{ statusLabel(data.state) }}</template></Column>
+        <Column header="Состояние"><template #body="{ data }">{{ statusLabel(data.state) }}<p v-if="data.block_reason" class="muted">{{ data.block_reason.message }}</p></template></Column>
         <Column header="Действия"><template #body="{ data, index }">
           <div class="button-group">
             <Button label="↑" aria-label="Выше" size="small" severity="secondary" :disabled="busy || index === 0" @click="shift(queues[node.id], index, -1)" />

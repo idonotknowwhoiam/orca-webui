@@ -10,6 +10,7 @@ import { basicSetup } from 'codemirror'
 import { api, errorMessage } from '../api/client'
 import { body, bytesLabel, computers, getInput, inputFileUrl, patchDraft, submitJob, type Computer, type FileEntry, type InputInfo, type Job, type Transfer } from '../api/jobs'
 import { abandonTransfer, transferFile } from '../composables/useFileTransfer'
+import DependencyEditor from './DependencyEditor.vue'
 
 const props = defineProps<{ job: Job }>()
 const emit = defineEmits<{ changed: [] }>()
@@ -21,6 +22,7 @@ const editorParent = ref<HTMLDivElement>()
 const error = ref('')
 const busy = ref(false)
 const dirty = ref(false)
+const dependencyDirty = ref(false)
 const progress = ref('')
 const resume = ref<Transfer | null>(null)
 const resumeInput = ref<HTMLInputElement>()
@@ -122,7 +124,7 @@ async function remove(entry: FileEntry) {
   })
 }
 async function submit() {
-  if (!info.value || !selectedComputer.value || dirty.value) return
+  if (!info.value || !selectedComputer.value || dirty.value || dependencyDirty.value) return
   await work(async () => { await submitJob(props.job.id, info.value!.revision, selectedComputer.value!) })
 }
 function resumeTransfer(transfer: Transfer) { resume.value = transfer; resumeInput.value?.click() }
@@ -156,7 +158,7 @@ onBeforeUnmount(() => editor?.destroy())
         <Select input-id="job-computer" v-model="selectedComputer" :options="nodes.filter(node => node.active)" option-label="name" option-value="id" placeholder="Выберите компьютер" :disabled="busy" @change="setComputer" />
       </div>
       <div><span class="muted">Основной входной файл</span><p>{{ current || 'Не выбран' }}</p></div>
-      <Button label="Поставить в очередь" :disabled="busy || !current || !selectedComputer || dirty || !!info.pending_transfers.length" @click="submit" />
+      <Button label="Поставить в очередь" :disabled="busy || !current || !selectedComputer || dirty || dependencyDirty || !!info.pending_transfers.length" @click="submit" />
     </div>
     <div v-if="draft" class="panel file-controls">
       <label class="file-button">Загрузить файлы<input type="file" multiple :disabled="busy" @change="uploadFiles($event)" /></label>
@@ -171,6 +173,14 @@ onBeforeUnmount(() => editor?.destroy())
         <Button label="Отменить" severity="danger" text :disabled="busy" @click="abandon(transfer)" />
       </div>
       <input ref="resumeInput" type="file" hidden @change="resumeFile" />
+    </div>
+    <DependencyEditor :job="job" :info="info" :disabled="busy" @changed="work(async () => {})" @dirty="dependencyDirty = $event" />
+    <p v-if="job.block_reason" class="error-message">{{ job.block_reason.message }}</p>
+    <div v-if="info.prepared_entries?.some(entry => entry.provenance)" class="panel">
+      <h2>Файлы зависимостей</h2>
+      <div v-for="entry in info.prepared_entries.filter(entry => entry.provenance)" :key="entry.id" class="file-row">
+        <strong>{{ entry.relative_path }}</strong><RouterLink class="table-link" :to="`/jobs/${entry.provenance!.source_job_uuid}?attempt=${entry.provenance!.source_attempt_uuid}`">{{ entry.provenance!.source_path }}</RouterLink><a class="table-link" :href="inputFileUrl(job.id, entry.id)" download>Скачать</a>
+      </div>
     </div>
     <div class="editor-layout">
       <section class="panel tree-panel">

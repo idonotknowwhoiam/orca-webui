@@ -220,4 +220,6 @@ def finalize(db: Session, attempt: Attempt, manifest_id: UUID, digest: str, term
     job.state = outcome
     touch_job(job)
     db.get(Computer, attempt.computer_id).queue_revision += 1
+    from orca_server.jobs.dependencies import refresh_dependents
+    refresh_dependents(db, job.id)
     return receipt_info(receipt)

@@ -100,6 +100,8 @@ def complete_draft(db: Session, storage: Storage, job: Job, transfer: FileTransf
     require_draft(job, revision)
     blob = complete_blob(db, storage, transfer)
     entry = publish_draft(db, job.draft_manifest_id, transfer.relative_path, blob.id)
+    from orca_server.jobs.dependencies import validate_targets
+    validate_targets(db, job)
     touch_job(job)
     transfer.published_entry_uuid = entry.id
     transfer.published_revision = job.revision
