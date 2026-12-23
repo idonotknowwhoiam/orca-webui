@@ -1,0 +1,103 @@
+"""Local agent configuration. The on-disk token is readable by its owner only."""
+
+from dataclasses import dataclass, field
+from getpass import getpass
+import json
+import os
+from pathlib import Path
+import tempfile
+import tomllib
+from urllib.parse import urlsplit
+from uuid import UUID, uuid4
+
+import psutil
+
+
+@dataclass(frozen=True)
+class Config:
+    server_url: str
+    token: str = field(repr=False)
+    orca_executable: Path
+    cores: int
+    memory_mib: int
+    installation_id: UUID
+    data_root: Path
+    poll_seconds: int = 5
+    ca_file: Path | None = None
+
+    def validate(self):
+        url = urlsplit(self.server_url)
+        if url.scheme != "https" or not url.hostname or url.username or url.password or url.path not in ("", "/") or url.query or url.fragment:
+            raise ValueError("Expected an HTTPS server origin")
+        if not self.token:
+            raise ValueError("Missing computer token")
+        if not self.orca_executable.is_absolute() or not self.orca_executable.is_file() or not os.access(self.orca_executable, os.X_OK):
+            raise ValueError("ORCA executable must be an absolute executable file")
+        if self.cores <= 0 or self.cores > (psutil.cpu_count() or 1):
+            raise ValueError("Allocated cores exceed local resources")
+        total_mib = psutil.virtual_memory().total // (1024 * 1024)
+        if self.memory_mib <= 0 or self.memory_mib >= total_mib or (3 * self.memory_mib) // (4 * self.cores) <= 0:
+            raise ValueError("Memory allocation must leave an OS reserve")
+        if not self.data_root.is_absolute() or self.poll_seconds < 2 or self.poll_seconds > 60:
+            raise ValueError("Invalid agent storage or poll interval")
+        if self.ca_file is not None and not self.ca_file.is_file():
+            raise ValueError("Configured CA file is unavailable")
+
+
+def load_config(path: Path) -> Config:
+    if path.stat().st_mode & 0o077:
+        raise ValueError("Agent configuration permissions must be 0600")
+    with path.open("rb") as file:
+        data = tomllib.load(file)
+    try:
+        config = Config(
+            server_url=data["server_url"].rstrip("/"), token=data["token"],
+            orca_executable=Path(data["orca_executable"]), cores=int(data["cores"]),
+            memory_mib=int(data["memory_mib"]), installation_id=UUID(data["installation_id"]),
+            data_root=Path(data.get("data_root", "/var/lib/orca-agent")),
+            poll_seconds=int(data.get("poll_seconds", 5)), ca_file=Path(data["ca_file"]) if data.get("ca_file") else None,
+        )
+    except (KeyError, TypeError, ValueError):
+        raise ValueError("Invalid agent configuration fields") from None
+    config.validate()
+    return config
+
+
+def save_config(path: Path, config: Config):
+    config.validate()
+    path.parent.mkdir(parents=True, exist_ok=True, mode=0o700)
+    values = {
+        "server_url": config.server_url, "token": config.token, "orca_executable": str(config.orca_executable),
+        "cores": config.cores, "memory_mib": config.memory_mib, "installation_id": str(config.installation_id),
+        "data_root": str(config.data_root), "poll_seconds": config.poll_seconds,
+    }
+    if config.ca_file:
+        values["ca_file"] = str(config.ca_file)
+    content = "\n".join(f"{key} = {json.dumps(value, ensure_ascii=False)}" for key, value in values.items()) + "\n"
+    fd, name = tempfile.mkstemp(dir=path.parent, prefix=".agent-")
+    try:
+        with os.fdopen(fd, "w") as file:
+            file.write(content)
+            file.flush()
+            os.fsync(file.fileno())
+        os.replace(name, path)
+        directory = os.open(path.parent, os.O_DIRECTORY | os.O_RDONLY)
+        try:
+            os.fsync(directory)
+        finally:
+            os.close(directory)
+    finally:
+        Path(name).unlink(missing_ok=True)
+
+
+def configure(path: Path):
+    old = load_config(path) if path.exists() else None
+    url = input("Server HTTPS URL: ").strip()
+    token = getpass("Computer token: ")
+    executable = Path(input("Absolute ORCA executable: ").strip())
+    cores = int(input("Allocated cores: "))
+    memory = int(input("Allocated memory (MiB): "))
+    config = Config(url, token, executable, cores, memory, old.installation_id if old else uuid4(),
+                    old.data_root if old else Path("/var/lib/orca-agent"),
+                    old.poll_seconds if old else 5, old.ca_file if old else None)
+    save_config(path, config)
