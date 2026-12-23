@@ -96,6 +96,7 @@ def prepare(state: State, client, config: Config, row):
         descriptor = {
             "prepared_manifest_id": row["prepared_manifest_id"], "manifest_digest": row["digest"],
             "main_input_path": manifest["main_input_path"], "orca_executable": str(config.orca_executable.resolve()),
+            "mpi_root": str(config.mpi_root.resolve()) if config.mpi_root is not None else None,
             "orca_version": detect_version(config), "nprocs": config.cores, "memory_budget_mib": config.memory_mib,
             "maxcore_mib": (3 * config.memory_mib) // (4 * config.cores),
             "executed_input_sha256": sha256(executed).hexdigest(),

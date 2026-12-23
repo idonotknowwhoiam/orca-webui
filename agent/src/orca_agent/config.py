@@ -24,6 +24,7 @@ class Config:
     data_root: Path
     poll_seconds: int = 5
     ca_file: Path | None = None
+    mpi_root: Path | None = None
 
     def validate(self):
         url = urlsplit(self.server_url)
@@ -42,6 +43,10 @@ class Config:
             raise ValueError("Invalid agent storage or poll interval")
         if self.ca_file is not None and not self.ca_file.is_file():
             raise ValueError("Configured CA file is unavailable")
+        if self.mpi_root is not None:
+            mpirun = self.mpi_root / "bin" / "mpirun"
+            if not self.mpi_root.is_absolute() or not mpirun.is_file() or not os.access(mpirun, os.X_OK):
+                raise ValueError("MPI root must contain an executable bin/mpirun")
 
 
 def load_config(path: Path) -> Config:
@@ -56,6 +61,7 @@ def load_config(path: Path) -> Config:
             memory_mib=int(data["memory_mib"]), installation_id=UUID(data["installation_id"]),
             data_root=Path(data.get("data_root", "/var/lib/orca-agent")),
             poll_seconds=int(data.get("poll_seconds", 5)), ca_file=Path(data["ca_file"]) if data.get("ca_file") else None,
+            mpi_root=Path(data["mpi_root"]) if data.get("mpi_root") else None,
         )
     except (KeyError, TypeError, ValueError):
         raise ValueError("Invalid agent configuration fields") from None
@@ -73,6 +79,8 @@ def save_config(path: Path, config: Config):
     }
     if config.ca_file:
         values["ca_file"] = str(config.ca_file)
+    if config.mpi_root:
+        values["mpi_root"] = str(config.mpi_root)
     content = "\n".join(f"{key} = {json.dumps(value, ensure_ascii=False)}" for key, value in values.items()) + "\n"
     fd, name = tempfile.mkstemp(dir=path.parent, prefix=".agent-")
     try:
@@ -95,9 +103,11 @@ def configure(path: Path):
     url = input("Server HTTPS URL: ").strip()
     token = getpass("Computer token: ")
     executable = Path(input("Absolute ORCA executable: ").strip())
+    mpi = input("MPI installation root (leave blank for system MPI): ").strip()
     cores = int(input("Allocated cores: "))
     memory = int(input("Allocated memory (MiB): "))
     config = Config(url, token, executable, cores, memory, old.installation_id if old else uuid4(),
                     old.data_root if old else Path("/var/lib/orca-agent"),
-                    old.poll_seconds if old else 5, old.ca_file if old else None)
+                    old.poll_seconds if old else 5, old.ca_file if old else None,
+                    Path(mpi) if mpi else None)
     save_config(path, config)

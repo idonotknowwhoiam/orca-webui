@@ -107,6 +107,34 @@ def mount(source: Path, target: Path, readonly: bool):
         subprocess.run(["/usr/bin/mount", "-o", "remount,bind,ro,nosuid,nodev", str(target)], check=True)
 
 
+def mount_installation(root: Path, source: Path):
+    protected = (DATA_ROOT, Path("/etc/orca-agent"))
+    if not source.is_absolute() or source.resolve(strict=True) != source:
+        raise ValueError("Runtime installation path changed")
+    if (len(source.parts) < 3 and source != Path("/usr")) or any(
+        source == path or source in path.parents or path in source.parents for path in protected
+    ):
+        raise ValueError("Runtime installation would expose a protected directory")
+    target = root / source.relative_to("/")
+    if not target.exists():
+        mount(source, target, True)
+
+
+def execution_environment(descriptor: dict) -> dict[str, str]:
+    orca_root = Path(descriptor["orca_executable"]).parent
+    paths = [str(orca_root)]
+    libraries = [str(orca_root), str(orca_root / "lib")]
+    if descriptor.get("mpi_root"):
+        mpi = Path(descriptor["mpi_root"])
+        paths.append(str(mpi / "bin"))
+        libraries.extend([str(mpi / "lib"), str(mpi / "lib64")])
+    paths.extend(["/usr/local/bin", "/usr/bin", "/bin"])
+    return {
+        "PATH": ":".join(paths), "LD_LIBRARY_PATH": ":".join(libraries),
+        "HOME": "/work", "TMPDIR": "/tmp", "LANG": "C",
+    }
+
+
 def prepare_sandbox(attempt_id: str, descriptor: dict) -> Path:
     """The child sees a chroot assembled from read-only runtime resources and one work tree."""
     root = Path(f"/run/orca-attempt-{UUID(attempt_id)}") / "root"
@@ -125,7 +153,10 @@ def prepare_sandbox(attempt_id: str, descriptor: dict) -> Path:
     if str(executable) != descriptor["orca_executable"]:
         raise ValueError("Executable path changed")
     if not (root / executable.relative_to("/")).exists():
-        mount(executable.parent, root / executable.parent.relative_to("/"), True)
+        mount_installation(root, executable.parent)
+    if descriptor.get("mpi_root"):
+        mpi = Path(descriptor["mpi_root"])
+        mount_installation(root, mpi)
     mount(attempt_root(attempt_id) / "work", root / "work", False)
     for name in ("null", "zero", "random", "urandom"):
         mount(Path("/dev") / name, root / "dev" / name, False)
@@ -133,6 +164,15 @@ def prepare_sandbox(attempt_id: str, descriptor: dict) -> Path:
     (root / "tmp").chmod(0o1777)
     (root / "proc").mkdir()
     subprocess.run(["/usr/bin/mount", "-t", "proc", "-o", "nosuid,nodev,noexec,hidepid=2", "proc", str(root / "proc")], check=True)
+    # Open MPI uses local shared memory and hardware topology for intra-node ranks.
+    shared_memory = root / "dev/shm"
+    shared_memory.mkdir()
+    subprocess.run(["/usr/bin/mount", "-t", "tmpfs", "-o", "mode=1777,nosuid,nodev,noexec",
+                    "tmpfs", str(shared_memory)], check=True)
+    for name in ("cpu", "node"):
+        source = Path("/sys/devices/system") / name
+        if source.is_dir():
+            mount(source, root / source.relative_to("/"), True)
     return root
 
 
@@ -174,8 +214,7 @@ def execute(attempt_id: str):
         os.umask(0o077)
 
     executable = descriptor["orca_executable"]
-    environment = {"PATH": f"{Path(executable).parent}:/usr/local/bin:/usr/bin:/bin", "HOME": "/work", "TMPDIR": "/tmp",
-                   "LD_LIBRARY_PATH": str(Path(executable).parent), "LANG": "C"}
+    environment = execution_environment(descriptor)
     # The root helper holds the log descriptors; the calculation sees only the write ends.
     with (meta / "stdout.log").open("ab", buffering=0) as stdout, (meta / "stderr.log").open("ab", buffering=0) as stderr:
         child = subprocess.Popen([executable, Path(main_input).name], stdout=stdout, stderr=stderr,
