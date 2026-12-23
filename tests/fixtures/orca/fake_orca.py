@@ -62,8 +62,12 @@ def main() -> int:
         input_path.with_suffix(".isolation.json").write_text(json.dumps(probes))
         if not all(probes.values()):
             return 3
-    fixture = "unconverged.out" if mode == "unconverged" else "converged.out"
-    lines = (Path(__file__).parent / "scf" / fixture).read_text().splitlines()
+    fixture = directives.get("ORCA_FAKE_FIXTURE", "scf/unconverged.out" if mode == "unconverged" else "scf/converged.out")
+    supported = {"scf/converged.out", "scf/unconverged.out", "neb/neb_ts_converged.out", "neb/neb_ts_unconverged.out",
+                 "freq/imaginary.out", "irc/complete.out", "irc/error.out"}
+    if fixture not in supported:
+        raise ValueError("Unknown synthetic fixture")
+    lines = (Path(__file__).parent / fixture).read_text().splitlines()
     print("fake ORCA diagnostic on stderr", file=sys.stderr, flush=True)
     input_path.with_suffix(".xyz").write_text("1\nsynthetic geometry\nH 0 0 0\n")
     size = int(os.environ.get("ORCA_FAKE_BINARY_BYTES", directives.get("ORCA_FAKE_BINARY_BYTES", "128")))
