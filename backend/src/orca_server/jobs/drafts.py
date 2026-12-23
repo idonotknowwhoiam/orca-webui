@@ -9,6 +9,7 @@ from orca_server.files.manifests import entries, entry_info
 from orca_server.files.paths import PathError, canonical_path
 from orca_server.jobs.audit import audit
 from orca_server.models.identity import Computer, User
+from orca_server.models.attempts import Attempt
 from orca_server.models.jobs import Job, Project, Manifest
 from orca_server.models.storage import FileTransfer
 
@@ -101,7 +102,10 @@ def project_info(db: Session, project: Project) -> dict:
 
 
 def job_info(db: Session, job: Job) -> dict:
+    from orca_server.jobs.attempts import summary
+
     project = get_project(db, job.project_id)
+    attempts = db.scalars(select(Attempt).where(Attempt.job_id == job.id).order_by(Attempt.number)).all()
     author = db.get(User, job.author_id)
     return {
         "id": job.id, "title": job.title, "project_id": job.project_id,
@@ -111,8 +115,8 @@ def job_info(db: Session, job: Job) -> dict:
         "queue_position": job.queue_position, "archived_at": job.archived_at,
         "latest_attempt_id": job.latest_attempt_id, "main_input_path": job.main_input_path,
         "draft_manifest_id": job.draft_manifest_id, "frozen_manifest_id": job.frozen_manifest_id,
-        "prepared_manifest_id": job.prepared_manifest_id, "dependencies": [], "attempts": [],
-        "stop_pending": False, "block_reason": None,
+        "prepared_manifest_id": job.prepared_manifest_id, "dependencies": [], "attempts": [summary(attempt) for attempt in attempts],
+        "stop_pending": bool(attempts and attempts[-1].stop_command_id and attempts[-1].finalized_at is None), "block_reason": None,
     }
 
 
