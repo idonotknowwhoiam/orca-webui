@@ -12,7 +12,7 @@ export interface Transfer { transfer_id: string; client_transfer_id: string; rel
 export interface InputInfo { revision: number; main_input_path: string | null; frozen: boolean
   uploaded_entries: FileEntry[]; prepared_entries: FileEntry[] | null; pending_transfers: Transfer[] }
 export interface Attempt {
-  id: string; number: number; state: string; computer_id: string; orca_version: string | null
+  id: string; number: number; job_id: string; state: string; computer_id: string; orca_version: string | null; stop_pending: boolean
   started_at: string | null; finalized_at: string | null; technical_status: string | null
   resources: { nprocs: number | null; memory_budget_mib: number | null; maxcore_mib: number | null }
 }
@@ -20,6 +20,7 @@ export interface Job {
   id: string; title: string; project_id: string; project_name: string; state: string
   revision: number; computer_id: string | null; main_input_path: string | null; latest_attempt_id: string | null
   author: { id: string; username: string }; created_at: string; attempts: Attempt[]
+  queue_position: number | null; stop_pending: boolean
 }
 export const statusLabels: Record<string, string> = {
   draft: 'Черновик', queued: 'В очереди', waiting_dependency: 'Ожидание зависимостей', blocked: 'Заблокирован',

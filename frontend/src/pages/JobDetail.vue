@@ -51,7 +51,7 @@ onBeforeUnmount(() => { stopped = true; if (timer) clearTimeout(timer) })
     </nav>
     <div v-if="pollError" class="error-message" role="status">Данные могут быть устаревшими. {{ pollError }}</div>
     <InputEditor v-show="tab === 'input'" :key="job.id" :job="job" @changed="refresh" />
-    <AttemptSummary v-if="tab === 'summary'" :job="job" :attempt="detail" />
+    <AttemptSummary v-if="tab === 'summary'" :job="job" :attempt="detail" @changed="refresh" />
     <template v-else-if="tab !== 'input'">
       <div v-if="!attemptId" class="empty-state">Попытка ещё не назначена.</div>
       <ProgressView v-else-if="tab === 'progress'" :progress="progress" :samples="samples" />

@@ -147,6 +147,10 @@ def prepare(state: State, client, config: Config, row):
                       "applied_stop_command_id": permission["stop"]["command_id"]})
             return
         raise InventoryError("Launch permission denied")
+    row = state.attempt(attempt_id)
+    if row["stop_command_id"]:
+        terminal(state, row, {"reason": "user_stop", "applied_stop_command_id": row["stop_command_id"]})
+        return
     state.set_fields(attempt_id, launch_intent_at=now(), boot_id=boot_id(), unit_name=unit_name(attempt_id), state="launch_intent")
     control("start", attempt_id)
 
@@ -161,16 +165,29 @@ def terminal(state: State, row, payload: dict):
         if not (metadata / f"{channel}.log").exists():
             persist_file(metadata / f"{channel}.log", b"")
     body = {**payload, "no_active_process": True}
-    if row["stop_command_id"] and body["reason"] == "external_interruption":
+    if body["reason"] == "user_stop":
+        record_stop_applied(state, row)
+    elif body["reason"] == "external_interruption" and state.latest_event(attempt_id, {"stop_applied"}):
         body.update(reason="user_stop", applied_stop_command_id=row["stop_command_id"])
     state.add_event(attempt_id, "terminal", body.get("process_finished_at", now()), body, state="uploading")
 
+
+def record_stop_applied(state: State, row):
+    attempt_id = row["attempt_id"]
+    if state.latest_event(attempt_id, {"stop_applied"}) is None:
+        state.add_event(attempt_id, "stop_applied", now(), {
+            "command_id": row["stop_command_id"], "no_active_process": True,
+        })
 
 def supervise(state: State, client, row):
     attempt_id = row["attempt_id"]
     root = Path(row["local_work_root"])
     metadata = root / "metadata"
     active = unit_active(attempt_id)
+    if active and row["stop_command_id"]:
+        control("stop", attempt_id)
+        active = unit_active(attempt_id)
+    stopped = metadata / "stop-applied.json"
     started = metadata / "started.json"
     if row["state"] == "launch_intent" and started.is_file():
         marker = json.loads(started.read_text())
@@ -178,6 +195,11 @@ def supervise(state: State, client, row):
             raise InventoryError("Start marker differs from authorized attempt")
         state.add_event(attempt_id, "started", marker["started_at"],
                         {key: marker[key] for key in ("authorization_id", "boot_id", "unit_name", "started_at")}, state="running")
+    if not active and stopped.is_file():
+        proof = json.loads(stopped.read_text())
+        if proof != {"attempt_id": attempt_id, "command_id": row["stop_command_id"], "no_active_process": True}:
+            raise InventoryError("Stop proof differs from requested command")
+        record_stop_applied(state, row)
     flush_events(client, state, attempt_id)
     for channel in ("stdout", "stderr"):
         path = metadata / f"{channel}.log"
@@ -330,8 +352,7 @@ def run(config_path: Path):
                         local = state.attempt(command["attempt_id"])
                         if local is not None:
                             state.set_fields(local["attempt_id"], stop_command_id=command["command_id"])
-                            if local["state"] in ("launch_intent", "running") and unit_active(local["attempt_id"]):
-                                control("stop", local["attempt_id"])
+
                 except (httpx.HTTPError, RuntimeError, OSError, ValueError, subprocess.SubprocessError) as exc:
                     logger.warning("Agent poll deferred (%s)", type(exc).__name__)
                 time.sleep(current.poll_seconds)

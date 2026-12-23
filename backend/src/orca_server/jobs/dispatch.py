@@ -59,6 +59,10 @@ def reserve(db: Session, computer: Computer) -> Attempt | None:
     job.state = "preparing"
     job.queue_position = None
     touch_job(job)
+    from orca_server.jobs.queue import renumber, waiting_jobs
+
+    db.flush()
+    renumber(waiting_jobs(db, computer.id))
     computer.queue_revision += 1
     return attempt
 

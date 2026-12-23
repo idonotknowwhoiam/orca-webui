@@ -217,4 +217,5 @@ def finalize(db: Session, attempt: Attempt, manifest_id: UUID, digest: str, term
     job = db.get(Job, attempt.job_id, with_for_update=True)
     job.state = outcome
     touch_job(job)
+    db.get(Computer, attempt.computer_id).queue_revision += 1
     return receipt_info(receipt)

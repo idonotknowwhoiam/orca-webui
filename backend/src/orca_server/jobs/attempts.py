@@ -7,9 +7,10 @@ from orca_server.auth.dependencies import require_computer_scope
 from orca_server.db import utcnow
 from orca_server.files.manifests import canonical_digest
 from orca_server.jobs.dispatch import assignment, stop_info
+from orca_server.jobs.audit import audit
 from orca_server.jobs.drafts import touch_job
 from orca_server.models.attempts import Attempt, AttemptEvent
-from orca_server.models.identity import Computer
+from orca_server.models.identity import Computer, User
 from orca_server.models.jobs import Job, Manifest
 
 
@@ -127,3 +128,13 @@ def summary(attempt: Attempt) -> dict:
         "process_finished_at", "finalized_at", "orca_version", "technical_status",
     )}, "resources": {"nprocs": attempt.nprocs, "memory_budget_mib": attempt.memory_budget_mib, "maxcore_mib": attempt.maxcore_mib},
         "stop_pending": attempt.stop_command_id is not None and attempt.finalized_at is None}
+
+
+def request_stop(db: Session, job: Job, attempt: Attempt, actor: User) -> None:
+    attempt.stop_command_id = uuid4()
+    attempt.stop_requested_at = utcnow()
+    attempt.stop_requested_by = actor.id
+    touch_job(job)
+    computer = db.get(Computer, attempt.computer_id)
+    computer.queue_revision += 1
+    audit(db, actor.id, "job", job.id, "stop_requested", attempt_id=str(attempt.id), command_id=str(attempt.stop_command_id))

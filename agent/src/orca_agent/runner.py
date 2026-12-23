@@ -58,6 +58,9 @@ def unit_active(attempt_id: str) -> bool:
 
     if state not in {"inactive", "failed"}:
         return True
+    pending = systemctl("show", unit_name(attempt_id), "--property=Job", "--value").stdout.strip()
+    if pending not in {"", "0"}:
+        return True
     group = systemctl("show", unit_name(attempt_id), "--property=ControlGroup", "--value").stdout.strip()
     if group:
         cgroup = Path("/sys/fs/cgroup") / group.lstrip("/")
@@ -254,7 +257,16 @@ def privileged_control(action: str, attempt_id: str):
         systemctl("set-property", "--runtime", unit, f"CPUQuota={cores * 100}%", f"MemoryMax={memory}M")
         systemctl("start", "--no-block", unit)
     elif action == "stop":
-        systemctl("stop", unit)
+        command = row["stop_command_id"]
+        if not command:
+            raise ValueError("Attempt has no persisted stop request")
+        if unit_active(attempt_id):
+            systemctl("stop", unit)
+            if unit_active(attempt_id):
+                raise RuntimeError("Attempt cgroup is still active")
+            write_marker(attempt_root(attempt_id) / "metadata/stop-applied.json", {
+                "attempt_id": attempt_id, "command_id": command, "no_active_process": True,
+            })
     else:
         raise ValueError("Invalid action")
 

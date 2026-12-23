@@ -1,15 +1,36 @@
 <script setup lang="ts">
+import { ref } from 'vue'
+import Button from 'primevue/button'
+import { cancelJob } from '../api/queues'
+import { errorMessage } from '../api/client'
 import { statusLabel, type Job } from '../api/jobs'
 import type { AttemptDetail } from '../composables/useAttemptPolling'
 
-defineProps<{ job: Job; attempt: AttemptDetail | null }>()
+const props = defineProps<{ job: Job; attempt: AttemptDetail | null }>()
+const emit = defineEmits<{ changed: [] }>()
+const busy = ref(false), error = ref('')
+async function cancel() {
+  if (!window.confirm('Отменить расчёт или запросить остановку?')) return
+  busy.value = true
+  error.value = ''
+  try { await cancelJob(props.job) }
+  catch (cause) { error.value = errorMessage(cause) }
+  finally { emit('changed'); busy.value = false }
+}
 </script>
 
 <template>
   <section class="panel summary-panel">
-    <h2>Состояние расчёта</h2>
+    <div class="page-heading">
+      <h2>Состояние расчёта</h2>
+      <Button v-if="!job.stop_pending && ['queued', 'waiting_dependency', 'blocked', 'preparing', 'running'].includes(job.state)"
+        :label="['preparing', 'running'].includes(job.state) ? 'Остановить' : 'Отменить'" severity="danger" outlined :loading="busy" @click="cancel" />
+    </div>
+    <p v-if="job.stop_pending" class="muted">Остановка запрошена. Ожидание сохранения результатов.</p>
+    <div v-if="error" role="alert" class="error-message">{{ error }}</div>
     <dl class="details-grid">
       <div><dt>Статус</dt><dd>{{ statusLabel(attempt?.state ?? job.state) }}</dd></div>
+      <div v-if="job.queue_position !== null"><dt>Позиция в очереди</dt><dd>{{ job.queue_position }}</dd></div>
       <div><dt>Основной файл</dt><dd>{{ job.main_input_path ?? 'Не выбран' }}</dd></div>
       <div><dt>Автор</dt><dd>{{ job.author.username }}</dd></div>
       <div><dt>Создан</dt><dd>{{ new Date(job.created_at).toLocaleString() }}</dd></div>

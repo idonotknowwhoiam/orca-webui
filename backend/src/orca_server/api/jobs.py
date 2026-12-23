@@ -9,7 +9,7 @@ from orca_server.auth.dependencies import browser_user
 from orca_server.db import queue_lock
 from orca_server.files.storage import Storage
 from orca_server.jobs.drafts import create_job, get_job, job_info, patch_job, require_draft
-from orca_server.jobs.queue import submit
+from orca_server.jobs.queue import cancel, move, submit
 from orca_server.models.identity import User
 from orca_server.models.jobs import Job, TERMINAL_STATES, WAITING_STATES
 
@@ -99,4 +99,27 @@ def submit_job(job_id: UUID, data: SubmitJob, request: Request, user: User = Dep
         queue_lock(db)
         job = get_job(db, job_id, lock=True)
         submit(db, Storage(request.app.state.settings.server.file_root), job, user, data.revision, data.computer_id)
+        return job_info(db, job)
+
+
+class MoveJob(Revision):
+    computer_id: UUID
+    from_queue_revision: int = Field(ge=0, le=2**63-1)
+    to_queue_revision: int = Field(ge=0, le=2**63-1)
+    position: int | None = Field(default=None, gt=0, le=2**63-1)
+
+
+@router.post("/jobs/{job_id}/move")
+def move_job(job_id: UUID, data: MoveJob, request: Request, user: User = Depends(browser_user)):
+    with request.app.state.sessions.begin() as db:
+        queue_lock(db)
+        return move(db, get_job(db, job_id, lock=True), user, data)
+
+
+@router.post("/jobs/{job_id}/cancel")
+def cancel_job(job_id: UUID, data: Revision, request: Request, user: User = Depends(browser_user)):
+    with request.app.state.sessions.begin() as db:
+        queue_lock(db)
+        job = get_job(db, job_id, lock=True)
+        cancel(db, job, user, data.revision)
         return job_info(db, job)

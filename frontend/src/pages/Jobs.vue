@@ -21,7 +21,7 @@ const title = ref('')
 const selectedProject = ref<string | null>(project.value)
 const error = ref('')
 const busy = ref(false)
-const view = ref(route.name === 'queue' ? 'queue' : 'all')
+const view = ref('all')
 const views = [{ label: 'Все', value: 'all' }, { label: 'Очередь', value: 'queue' }, { label: 'Активные', value: 'active' },
   { label: 'Завершённые', value: 'completed' }, { label: 'Архив', value: 'archived' }]
 
@@ -29,7 +29,6 @@ async function refresh() {
   try {
     const query = new URLSearchParams({ view: view.value })
     if (project.value) query.set('project_id', project.value)
-    if (typeof route.query.computer === 'string') query.set('computer_id', route.query.computer)
     if (search.value) query.set('search', search.value)
     rows.value = (await jobs(query)).items
   } catch (cause) { error.value = errorMessage(cause) }
@@ -54,6 +53,7 @@ onMounted(async () => {
 <template>
   <header class="page-header page-heading">
     <h1>Расчёты</h1>
+    <RouterLink class="table-link" to="/jobs/queue">Управление очередями</RouterLink>
     <Button label="Создать расчёт" :disabled="!projectRows.length" @click="creating = true" />
   </header>
   <div v-if="error" role="alert" class="error-message">{{ error }}</div>
