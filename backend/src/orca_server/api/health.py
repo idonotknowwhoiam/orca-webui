@@ -21,6 +21,8 @@ def live():
 @router.get("/health/ready")
 def ready(request: Request):
     settings = request.app.state.settings
+    if request.app.state.storage_recovery_failures:
+        raise ApiError(503, "storage_recovery_required", "Saved file integrity requires operator inspection")
     try:
         with request.app.state.engine.connect() as connection:
             connection.execute(text("SELECT 1"))

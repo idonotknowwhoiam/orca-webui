@@ -38,3 +38,7 @@ def register_errors(app: FastAPI) -> None:
     @app.exception_handler(SQLAlchemyError)
     async def db_error(_request: Request, _error: SQLAlchemyError):
         return error_response(503, "database_unavailable", "Database operation could not be completed")
+
+    @app.exception_handler(OSError)
+    async def storage_error(_request: Request, _error: OSError):
+        return error_response(503, "storage_unavailable", "File storage operation failed; retry after recovery")

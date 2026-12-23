@@ -4,6 +4,7 @@ import { useRoute, useRouter } from 'vue-router'
 import Select from 'primevue/select'
 import { getJob, statusLabel, type Job } from '../api/jobs'
 import { errorMessage } from '../api/client'
+import { computers, type Computer } from '../api/computers'
 import InputEditor from '../components/InputEditor.vue'
 import AttemptSummary from '../components/AttemptSummary.vue'
 import ProgressView from '../components/ProgressView.vue'
@@ -13,6 +14,9 @@ import { useAttemptPolling } from '../composables/useAttemptPolling'
 
 const route = useRoute(), router = useRouter()
 const job = ref<Job | null>(null), error = ref('')
+const node = ref<Computer | null>(null)
+const nodeError = ref('')
+let controller: AbortController | undefined
 const selectedAttempt = ref<string | null>(typeof route.query.attempt === 'string' ? route.query.attempt : null)
 const attemptId = computed(() => selectedAttempt.value ?? job.value?.latest_attempt_id ?? null)
 const { detail, files, progress, samples, stdout, stderr, error: pollError, lastUpdate } = useAttemptPolling(attemptId)
@@ -22,8 +26,16 @@ const tab = computed(() => typeof route.query.tab === 'string' ? route.query.tab
 let timer: ReturnType<typeof setTimeout> | undefined
 let stopped = false
 async function refresh() {
-  try { job.value = await getJob(String(route.params.id)); error.value = '' }
-  catch (cause) { error.value = errorMessage(cause) }
+  controller?.abort()
+  const current = new AbortController()
+  controller = current
+  try {
+    job.value = await getJob(String(route.params.id), current.signal); error.value = ''
+    if (job.value.computer_id) {
+      try { node.value = (await computers(current.signal)).find(item => item.id === job.value?.computer_id) ?? null; nodeError.value = '' }
+      catch (cause) { if (!current.signal.aborted) nodeError.value = errorMessage(cause) }
+    } else node.value = null
+  } catch (cause) { if (!current.signal.aborted) error.value = errorMessage(cause) }
 }
 async function poll() {
   await refresh()
@@ -31,7 +43,7 @@ async function poll() {
 }
 function selectAttempt() { void router.replace({ query: { ...route.query, attempt: selectedAttempt.value || undefined } }) }
 onMounted(poll)
-onBeforeUnmount(() => { stopped = true; if (timer) clearTimeout(timer) })
+onBeforeUnmount(() => { stopped = true; controller?.abort(); if (timer) clearTimeout(timer) })
 </script>
 
 <template>
@@ -42,6 +54,8 @@ onBeforeUnmount(() => { stopped = true; if (timer) clearTimeout(timer) })
       <div><p class="muted">{{ job.project_name }}</p><h1>{{ job.title }}</h1></div>
       <span class="status" :data-state="job.state">{{ statusLabel(job.state) }}</span>
     </header>
+    <p v-if="node" class="muted">{{ node.name }} · {{ node.online ? 'В сети' : 'Нет связи' }} · Последняя связь {{ node.last_seen_at ? new Date(node.last_seen_at).toLocaleString() : '—' }}</p>
+    <div v-if="nodeError" role="status" class="error-message">Сведения о компьютере могут быть устаревшими. {{ nodeError }}</div>
     <div v-if="job.attempts.length" class="attempt-selector">
       <Select v-model="selectedAttempt" :options="job.attempts" option-label="number" option-value="id" placeholder="Последняя попытка" show-clear @change="selectAttempt" />
       <small v-if="lastUpdate">Обновлено {{ lastUpdate.toLocaleTimeString() }}</small>

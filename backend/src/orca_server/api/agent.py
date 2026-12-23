@@ -39,6 +39,7 @@ class Poll(BaseModel):
     local_state: str | None = None
     ready_for_assignment: bool
     last_receipt_id: UUID | None = None
+    health_code: Literal["local_io_error", "server_exchange_deferred", "attempt_processing_deferred"] | None = None
 
     @model_validator(mode="after")
     def resource_ranges(self):

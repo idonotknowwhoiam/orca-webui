@@ -20,7 +20,7 @@ export interface Job {
   id: string; title: string; project_id: string; project_name: string; state: string
   revision: number; computer_id: string | null; main_input_path: string | null; latest_attempt_id: string | null
   author: { id: string; username: string }; created_at: string; attempts: Attempt[]
-  queue_position: number | null; stop_pending: boolean
+  queue_position: number | null; stop_pending: boolean; archived_at: string | null
 }
 export const statusLabels: Record<string, string> = {
   draft: 'Черновик', queued: 'В очереди', waiting_dependency: 'Ожидание зависимостей', blocked: 'Заблокирован',
@@ -48,3 +48,5 @@ export const patchDraft = (id: string, revision: number, values: Partial<Pick<Jo
   api<Job>(`/jobs/${id}/draft`, body('PATCH', { revision, ...values }))
 export const submitJob = (id: string, revision: number, computer_id: string) => api<Job>(`/jobs/${id}/submit`, body('POST', { revision, computer_id }))
 export const inputFileUrl = (id: string, entry: string) => `/api/v1/jobs/${id}/input/files/${entry}`
+
+export const retryJob = (job: Job) => api<Job>(`/jobs/${job.id}/retry`, body('POST', { revision: job.revision }))

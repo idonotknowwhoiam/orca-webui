@@ -3,7 +3,7 @@ import { ref } from 'vue'
 import Button from 'primevue/button'
 import { cancelJob } from '../api/queues'
 import { errorMessage } from '../api/client'
-import { statusLabel, type Job } from '../api/jobs'
+import { retryJob, statusLabel, type Job } from '../api/jobs'
 import type { AttemptDetail } from '../composables/useAttemptPolling'
 
 const props = defineProps<{ job: Job; attempt: AttemptDetail | null }>()
@@ -17,25 +17,33 @@ async function cancel() {
   catch (cause) { error.value = errorMessage(cause) }
   finally { emit('changed'); busy.value = false }
 }
+async function retry() {
+  busy.value = true
+  error.value = ''
+  try { await retryJob(props.job) }
+  catch (cause) { error.value = errorMessage(cause) }
+  finally { emit('changed'); busy.value = false }
+}
 </script>
 
 <template>
   <section class="panel summary-panel">
     <div class="page-heading">
       <h2>Состояние расчёта</h2>
-      <Button v-if="!job.stop_pending && ['queued', 'waiting_dependency', 'blocked', 'preparing', 'running'].includes(job.state)"
+      <Button v-if="job.state === 'interrupted' && !job.archived_at" label="Повторить расчёт" :loading="busy" @click="retry" />
+      <Button v-else-if="!job.stop_pending && ['queued', 'waiting_dependency', 'blocked', 'preparing', 'running'].includes(job.state)"
         :label="['preparing', 'running'].includes(job.state) ? 'Остановить' : 'Отменить'" severity="danger" outlined :loading="busy" @click="cancel" />
     </div>
     <p v-if="job.stop_pending" class="muted">Остановка запрошена. Ожидание сохранения результатов.</p>
     <div v-if="error" role="alert" class="error-message">{{ error }}</div>
     <dl class="details-grid">
-      <div><dt>Статус</dt><dd>{{ statusLabel(attempt?.state ?? job.state) }}</dd></div>
+      <div><dt>Статус</dt><dd>{{ statusLabel(job.state) }}</dd></div>
       <div v-if="job.queue_position !== null"><dt>Позиция в очереди</dt><dd>{{ job.queue_position }}</dd></div>
       <div><dt>Основной файл</dt><dd>{{ job.main_input_path ?? 'Не выбран' }}</dd></div>
       <div><dt>Автор</dt><dd>{{ job.author.username }}</dd></div>
       <div><dt>Создан</dt><dd>{{ new Date(job.created_at).toLocaleString() }}</dd></div>
       <template v-if="attempt">
-        <div><dt>Попытка</dt><dd>№ {{ attempt.number }}</dd></div>
+        <div><dt>Попытка</dt><dd>№ {{ attempt.number }} · {{ statusLabel(attempt.state) }}</dd></div>
         <div><dt>ORCA</dt><dd>{{ attempt.orca_version ?? 'Не определена' }}</dd></div>
         <div><dt>Ядра / maxcore</dt><dd>{{ attempt.resources.nprocs ?? '—' }} / {{ attempt.resources.maxcore_mib ?? '—' }} МиБ</dd></div>
         <div><dt>Технический исход</dt><dd>{{ attempt.technical_status ? statusLabel(attempt.technical_status) : 'Ожидается' }}</dd></div>

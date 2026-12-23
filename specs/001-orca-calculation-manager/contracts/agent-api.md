@@ -10,7 +10,7 @@ Computer is configured manually on server (unique name, token hash). Local CLI s
 
 | Method / path | Request | Response |
 | --- | --- | --- |
-| POST /poll | {installation_id, agent_version, orca_version?, configured_cores, configured_memory_mib, cpu_pct?, ram_used_bytes?, ram_total_bytes?, disk_free_bytes?, disk_total_bytes?, observed_at, boot_id, local_attempt_id?, local_state?, ready_for_assignment, last_receipt_id?} | 200 {computer_id, server_time, poll_after_ms, assignment?, stop?, receipt?, message?} |
+| POST /poll | {installation_id, agent_version, orca_version?, configured_cores, configured_memory_mib, cpu_pct?, ram_used_bytes?, ram_total_bytes?, disk_free_bytes?, disk_total_bytes?, observed_at, boot_id, local_attempt_id?, local_state?, ready_for_assignment, last_receipt_id?, health_code?} | 200 {computer_id, server_time, poll_after_ms, assignment?, stop?, receipt?, message?} |
 | GET /attempts/{id} | — | 200 {state, last_acked_seq, assignment, stop?, receipt?} |
 | GET /attempts/{id}/input-manifest | — | 200 immutable {manifest_id, digest, main_input_path, entries: [{entry_id, relative_path, size_bytes, sha256}], provenance} |
 | GET /attempts/{id}/input-files/{entry_id} | optional Range bytes=offset- | 200 or 206 raw streamed file, range metadata, X-File-SHA256 |

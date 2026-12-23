@@ -9,7 +9,7 @@ from orca_server.auth.dependencies import browser_user
 from orca_server.db import queue_lock
 from orca_server.files.storage import Storage
 from orca_server.jobs.drafts import create_job, get_job, job_info, patch_job, require_draft
-from orca_server.jobs.queue import cancel, move, submit
+from orca_server.jobs.queue import cancel, move, retry, submit
 from orca_server.models.identity import User
 from orca_server.models.jobs import Job, TERMINAL_STATES, WAITING_STATES
 
@@ -122,4 +122,13 @@ def cancel_job(job_id: UUID, data: Revision, request: Request, user: User = Depe
         queue_lock(db)
         job = get_job(db, job_id, lock=True)
         cancel(db, job, user, data.revision)
+        return job_info(db, job)
+
+
+@router.post("/jobs/{job_id}/retry")
+def retry_job(job_id: UUID, data: Revision, request: Request, user: User = Depends(browser_user)):
+    with request.app.state.sessions.begin() as db:
+        queue_lock(db)
+        job = get_job(db, job_id, lock=True)
+        retry(db, job, user, data.revision)
         return job_info(db, job)

@@ -134,3 +134,29 @@ class Storage:
         self.blob_path(object_id).unlink(missing_ok=True)
         if part.parent.exists():
             fsync_directory(part.parent)
+
+    def reconcile_prefix(self, object_id: UUID, committed: int, digest: str | None = None) -> None:
+        """Recover only bytes beyond the committed database cursor."""
+        final, part = self.blob_path(object_id), self.part_path(object_id)
+        if final.exists():
+            if part.exists() or final.stat().st_size != committed:
+                raise integrity_error("Sealed object differs from committed cursor", committed)
+            if digest is not None:
+                self.verify(final, committed, digest)
+            return
+        if not part.exists():
+            if committed:
+                raise integrity_error("Committed file prefix is missing", committed)
+            return
+        with part.open("r+b") as stream:
+            size = os.fstat(stream.fileno()).st_size
+            if size < committed:
+                raise integrity_error("Committed file prefix is incomplete", committed)
+            if size > committed:
+                stream.truncate(committed)
+                stream.flush()
+                os.fsync(stream.fileno())
+            if digest is not None:
+                stream.seek(0)
+                if sha256_stream(stream) != digest:
+                    raise integrity_error("Committed full checksum differs", committed)

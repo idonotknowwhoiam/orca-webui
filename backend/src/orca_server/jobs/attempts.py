@@ -6,7 +6,7 @@ from orca_server.api.errors import ApiError
 from orca_server.auth.dependencies import require_computer_scope
 from orca_server.db import utcnow
 from orca_server.files.manifests import canonical_digest
-from orca_server.jobs.dispatch import assignment, stop_info
+from orca_server.jobs.dispatch import assignment, reconcile_problem, stop_info
 from orca_server.jobs.audit import audit
 from orca_server.jobs.drafts import touch_job
 from orca_server.models.attempts import Attempt, AttemptEvent
@@ -109,10 +109,19 @@ def event(db: Session, attempt: Attempt, data) -> dict:
         digest_value = payload.get("manifest_digest")
         if attempt.state != "uploading" or not isinstance(digest_value, str) or len(digest_value) != 64:
             raise ApiError(409, "invalid_inventory", "Complete inventory requires a terminal attempt and digest")
+        computer = db.get(Computer, attempt.computer_id)
+        if computer.health_message == "inventory_incomplete":
+            computer.health_message = None
     elif data.kind == "stop_applied":
         if attempt.stop_command_id is None or payload.get("command_id") != str(attempt.stop_command_id) or payload.get("no_active_process") is not True:
             raise ApiError(409, "invalid_stop", "Stop confirmation does not match the command")
-    elif data.kind != "agent_problem":
+    elif data.kind == "agent_problem":
+        computer = db.get(Computer, attempt.computer_id)
+        code = payload.get("code")
+        if code == "process_state_unknown":
+            reconcile_problem(computer, "process_state_unknown")
+        computer.health_message = code if isinstance(code, str) and code in {"process_state_unknown", "inventory_incomplete"} else "agent_problem"
+    else:
         raise ApiError(422, "unknown_event", "Unsupported attempt event")
     db.add(AttemptEvent(attempt_id=attempt.id, seq=data.seq, kind=data.kind, timestamp=data.observed_at,
                         payload_digest=digest, payload=payload))

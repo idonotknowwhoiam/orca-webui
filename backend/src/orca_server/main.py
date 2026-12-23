@@ -13,6 +13,8 @@ from orca_server.api.errors import error_response, register_errors
 from orca_server.auth.identity import sync_identities
 from orca_server.config import ConfigError, Settings, load_settings
 from orca_server.db import create_db_engine, session_factory
+from orca_server.files.recovery import reconcile_storage
+from orca_server.files.storage import Storage
 
 logger = logging.getLogger(__name__)
 
@@ -27,6 +29,7 @@ def create_app(settings: Settings | None = None, static_root: Path | None = None
             app.state.login_limiter = session.LoginLimiter()
             with app.state.sessions.begin() as db:
                 sync_identities(db, app.state.settings)
+            app.state.storage_recovery_failures = reconcile_storage(app.state.sessions, Storage(app.state.settings.server.file_root))
         except (ConfigError, SQLAlchemyError, OSError):
             logger.error("Server initialization failed; check configuration and database migration")
             if hasattr(app.state, "engine"):

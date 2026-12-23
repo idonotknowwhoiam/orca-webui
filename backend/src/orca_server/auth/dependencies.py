@@ -75,6 +75,8 @@ def bind_installation(sessions, computer_id: UUID, installation_id: UUID) -> Non
         if computer.installation_id is None:
             computer.installation_id = installation_id
         elif computer.installation_id != installation_id:
+            if not computer.reconciliation_required or computer.reconciliation_reason != "installation_mismatch":
+                computer.queue_revision += 1
             computer.reconciliation_required = True
             computer.reconciliation_reason = "installation_mismatch"
             mismatch = True

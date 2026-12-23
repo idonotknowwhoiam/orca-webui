@@ -167,6 +167,8 @@ def terminal_data(db: Session, attempt: Attempt, manifest_id: UUID, digest: str,
 
 def evaluate(db: Session, storage: Storage, attempt: Attempt, manifest_id: UUID, digest: str, terminal_seq: int):
     manifest, files = terminal_data(db, attempt, manifest_id, digest, terminal_seq)
+    for blob in files.values():
+        storage.verify(storage.blob_path(blob.id), blob.size_bytes, blob.sha256)
     job = db.get(Job, attempt.job_id)
     original = db.scalar(select(ManifestEntry).where(ManifestEntry.manifest_id == attempt.prepared_manifest_id,
                                                       ManifestEntry.relative_path == job.main_input_path))

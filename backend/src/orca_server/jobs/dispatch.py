@@ -68,6 +68,8 @@ def reserve(db: Session, computer: Computer) -> Attempt | None:
 
 
 def reconcile_problem(computer: Computer, reason: str) -> ApiError:
+    if not computer.reconciliation_required or computer.reconciliation_reason != reason:
+        computer.queue_revision += 1
     computer.reconciliation_required = True
     computer.reconciliation_reason = reason
     return ApiError(409, "reconciliation_required", "Computer state requires operator reconciliation", {"reason": reason})
@@ -86,6 +88,8 @@ def poll(db: Session, computer_id: UUID, data, heartbeat: int):
     for name in ("orca_version", "configured_cores", "configured_memory_mib", "cpu_pct", "ram_used_bytes",
                  "ram_total_bytes", "disk_free_bytes", "disk_total_bytes", "observed_at"):
         setattr(computer, name, getattr(data, name))
+    if data.health_code is not None or computer.health_message in {"local_io_error", "server_exchange_deferred", "attempt_processing_deferred"}:
+        computer.health_message = data.health_code
     result = {
         "computer_id": computer.id, "server_time": utcnow(), "poll_after_ms": heartbeat * 1000,
         "assignment": None, "stop": None, "receipt": None,

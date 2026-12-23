@@ -149,3 +149,14 @@ def cancel(db: Session, job: Job, actor: User, revision: int) -> None:
     if attempt is None or attempt.state not in ("reserved", "preparing", "launch_authorized", "running"):
         raise ApiError(409, "invalid_job_state", "Job cannot be cancelled in its current state", {"state": job.state, "revision": job.revision})
     request_stop(db, job, attempt, actor)
+
+
+def retry(db: Session, job: Job, actor: User, revision: int) -> None:
+    check_job_revision(job, revision)
+    if job.state != "interrupted" or job.archived_at is not None or job.prepared_manifest_id is None:
+        raise ApiError(409, "invalid_job_state", "Only an unarchived interrupted job can be retried", {
+            "state": job.state, "revision": job.revision,
+        })
+    enqueue(db, job, job.computer_id)
+    touch_job(job)
+    audit(db, actor.id, "job", job.id, "retry", previous_attempt_id=str(job.latest_attempt_id))
