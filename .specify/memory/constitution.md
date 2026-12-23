@@ -1,50 +1,65 @@
-# [PROJECT_NAME] Constitution
-<!-- Example: Spec Constitution, TaskFlow Constitution, etc. -->
+# Orca WebUI Constitution
 
 ## Core Principles
 
-### [PRINCIPLE_1_NAME]
-<!-- Example: I. Library-First -->
-[PRINCIPLE_1_DESCRIPTION]
-<!-- Example: Every feature starts as a standalone library; Libraries must be self-contained, independently testable, documented; Clear purpose required - no organizational-only libraries -->
+### I. Data Preservation (NON-NEGOTIABLE)
+Persisted user data MUST survive ordinary restarts, upgrades, migrations, and
+recoverable failures. The application MUST preserve data integrity when writes fail,
+are interrupted, or are retried. Data deletion or replacement MUST require an explicit,
+authorized action. Known risks of irreversible data loss MUST be addressed before release.
 
-### [PRINCIPLE_2_NAME]
-<!-- Example: II. CLI Interface -->
-[PRINCIPLE_2_DESCRIPTION]
-<!-- Example: Every library exposes functionality via CLI; Text in/out protocol: stdin/args → stdout, errors → stderr; Support JSON + human-readable formats -->
+### II. Reliable Operation
+Supported user workflows MUST produce the specified results in normal operation and
+handle expected failures predictably. The application MUST report failures clearly and
+leave data in a consistent, recoverable state. A successful operation MUST be reported
+only after its promised effect has been achieved.
 
-### [PRINCIPLE_3_NAME]
-<!-- Example: III. Test-First (NON-NEGOTIABLE) -->
-[PRINCIPLE_3_DESCRIPTION]
-<!-- Example: TDD mandatory: Tests written → User approved → Tests fail → Then implement; Red-Green-Refactor cycle strictly enforced -->
+### III. Simplicity for Users
+Core workflows MUST be easy to understand and complete, with clear feedback on their
+outcomes. Features and configuration choices MUST serve an identified user need.
+Routine operations SHOULD require as few steps and decisions as their purpose allows.
 
-### [PRINCIPLE_4_NAME]
-<!-- Example: IV. Integration Testing -->
-[PRINCIPLE_4_DESCRIPTION]
-<!-- Example: Focus areas requiring integration tests: New library contract tests, Contract changes, Inter-service communication, Shared schemas -->
+### IV. Proportionate Architecture
+The architecture MUST use the simplest design sufficient to meet current functional,
+reliability, and maintenance needs. New abstractions, dependencies, layers, and
+infrastructure MUST have a concrete justification in those needs. Architectural changes
+MUST deliver a practical benefit commensurate with their cost and risk.
 
-### [PRINCIPLE_5_NAME]
-<!-- Example: V. Observability, VI. Versioning & Breaking Changes, VII. Simplicity -->
-[PRINCIPLE_5_DESCRIPTION]
-<!-- Example: Text I/O ensures debuggability; Structured logging required; Or: MAJOR.MINOR.BUILD format; Or: Start simple, YAGNI principles -->
+### V. Pragmatic Code Quality
+Code MUST be understandable, correct for supported scenarios, and maintainable enough
+for foreseeable changes. Refactoring and quality improvements MUST have a clear purpose,
+such as correcting a defect, reducing a relevant risk, or enabling required functionality.
+Verification effort MUST be proportionate to the impact and risk of the change.
 
-## [SECTION_2_NAME]
-<!-- Example: Additional Constraints, Security Requirements, Performance Standards, etc. -->
+## Data and Operational Requirements
 
-[SECTION_2_CONTENT]
-<!-- Example: Technology stack requirements, compliance standards, deployment policies, etc. -->
+- Changes to storage formats or schemas MUST preserve existing user data. Changes that
+  risk data loss MUST include a verified recovery or rollback procedure before release.
+- The application MUST provide a practical means of recovering user data from reasonably
+  foreseeable failures, with recovery procedures verified according to the risk involved.
+- Updates and configuration changes MUST preserve supported workflows and user data.
 
-## [SECTION_3_NAME]
-<!-- Example: Development Workflow, Review Process, Quality Gates, etc. -->
+## Development and Review
 
-[SECTION_3_CONTENT]
-<!-- Example: Code review requirements, testing gates, deployment approval process, etc. -->
+- Specifications and implementation plans MUST identify relevant user workflows and
+  risks to stored data and reliable operation.
+- Changes MUST be verified against their acceptance criteria. Checks for data-affecting
+  changes MUST cover preservation of existing data and relevant failure or recovery paths.
+- Reviews MUST assess correctness, reliability, simplicity, and the justification for
+  any added complexity. Testing and review effort MUST focus on the risks of the change.
 
 ## Governance
-<!-- Example: Constitution supersedes all other practices; Amendments require documentation, approval, migration plan -->
 
-[GOVERNANCE_RULES]
-<!-- Example: All PRs/reviews must verify compliance; Complexity must be justified; Use [GUIDANCE_FILE] for runtime development guidance -->
+This constitution governs specifications, implementation plans, development, and review
+for Orca WebUI. Proposed amendments MUST document their rationale and impact on existing
+requirements and receive project owner approval before adoption.
 
-**Version**: [CONSTITUTION_VERSION] | **Ratified**: [RATIFICATION_DATE] | **Last Amended**: [LAST_AMENDED_DATE]
-<!-- Example: Version: 2.1.1 | Ratified: 2025-06-13 | Last Amended: 2025-07-16 -->
+Versions follow semantic versioning. MAJOR denotes incompatible governance changes,
+MINOR denotes new or materially expanded principles, and PATCH denotes clarifications
+without substantive changes. Each amendment MUST update the version and amendment date.
+
+Reviews MUST check compliance with these principles. Any necessary exception MUST be
+documented with its justification, risks, and mitigation before approval. Protection of
+user data remains a mandatory requirement.
+
+**Version**: 1.0.0 | **Ratified**: 2026-12-23 | **Last Amended**: 2026-12-23
