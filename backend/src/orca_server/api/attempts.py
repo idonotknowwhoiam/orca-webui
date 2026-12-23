@@ -6,6 +6,7 @@ from fastapi import APIRouter, Depends, Query, Request
 from fastapi.responses import FileResponse
 from sqlalchemy import select
 
+from orca_server.api import dto
 from orca_server.api.errors import ApiError
 from orca_server.api.input import storage
 from orca_server.auth.dependencies import browser_user
@@ -62,7 +63,7 @@ def scoped_entry(db, attempt: Attempt, entry_id: UUID):
     return entry, db.get(FileBlob, entry.blob_id)
 
 
-@router.get("/jobs/{job_id}/attempts")
+@router.get("/jobs/{job_id}/attempts", response_model=dto.Page[dto.AttemptSummary], response_model_exclude_unset=True)
 def list_attempts(job_id: UUID, request: Request, cursor: int | None = Query(None, ge=0),
                   limit: int = Query(50, ge=1, le=200), _user: User = Depends(browser_user)):
     with request.app.state.sessions.begin() as db:
@@ -74,7 +75,7 @@ def list_attempts(job_id: UUID, request: Request, cursor: int | None = Query(Non
         return {"items": [summary(row) for row in rows[:limit]], "next_cursor": rows[limit - 1].number if len(rows) > limit else None}
 
 
-@router.get("/attempts/{attempt_id}")
+@router.get("/attempts/{attempt_id}", response_model=dto.AttemptDetail, response_model_exclude_unset=True)
 def detail(attempt_id: UUID, request: Request, _user: User = Depends(browser_user)):
     with request.app.state.sessions.begin() as db:
         attempt = get_attempt(db, attempt_id)
@@ -84,7 +85,7 @@ def detail(attempt_id: UUID, request: Request, _user: User = Depends(browser_use
                 "final_metrics": final_metrics(db, attempt)}
 
 
-@router.get("/attempts/{attempt_id}/files")
+@router.get("/attempts/{attempt_id}/files", response_model=dto.AttemptFiles, response_model_exclude_unset=True)
 def files(attempt_id: UUID, request: Request, _user: User = Depends(browser_user)):
     with request.app.state.sessions.begin() as db:
         attempt = get_attempt(db, attempt_id)
@@ -94,7 +95,7 @@ def files(attempt_id: UUID, request: Request, _user: User = Depends(browser_user
                 "executed_input_entry": next((item for item in result if item["kind"] == "executed_input"), None)}
 
 
-@router.get("/attempts/{attempt_id}/files/{entry_id}")
+@router.get("/attempts/{attempt_id}/files/{entry_id}", response_class=FileResponse, responses=dto.FILE_RESPONSE)
 def download(attempt_id: UUID, entry_id: UUID, request: Request, _user: User = Depends(browser_user)):
     with request.app.state.sessions.begin() as db:
         attempt = get_attempt(db, attempt_id)
@@ -117,7 +118,7 @@ def read_prefix(path, offset: int, count: int):
         raise ApiError(503, "storage_unavailable", "Committed file bytes unavailable") from None
 
 
-@router.get("/attempts/{attempt_id}/files/{entry_id}/text")
+@router.get("/attempts/{attempt_id}/files/{entry_id}/text", response_model=dto.TextPage)
 def text_file(attempt_id: UUID, entry_id: UUID, request: Request, offset: int = Query(0, ge=0),
               limit_bytes: int = Query(65536, ge=1, le=1024*1024), _user: User = Depends(browser_user)):
     with request.app.state.sessions.begin() as db:
@@ -128,7 +129,7 @@ def text_file(attempt_id: UUID, entry_id: UUID, request: Request, offset: int = 
         return {"text": data.decode("utf-8", errors="replace"), "next_offset": next_offset, "eof": next_offset == blob.size_bytes, "encoding": "utf-8"}
 
 
-@router.get("/attempts/{attempt_id}/logs/{channel}")
+@router.get("/attempts/{attempt_id}/logs/{channel}", response_model=dto.LogPage)
 def log_page(attempt_id: UUID, channel: str, request: Request, offset: int = Query(0, ge=0),
              limit_bytes: int = Query(65536, ge=1, le=1024*1024), _user: User = Depends(browser_user)):
     with request.app.state.sessions.begin() as db:
@@ -144,7 +145,7 @@ def log_page(attempt_id: UUID, channel: str, request: Request, offset: int = Que
                 "committed_offset": log.committed_offset, "final": log.final_blob_id is not None}
 
 
-@router.get("/attempts/{attempt_id}/progress")
+@router.get("/attempts/{attempt_id}/progress", response_model=dto.ProgressInfo, response_model_exclude_unset=True)
 def progress(attempt_id: UUID, request: Request, after_cursor: int = Query(0, ge=0),
              limit: int = Query(200, ge=1, le=1000), _user: User = Depends(browser_user)):
     with request.app.state.sessions.begin() as db:

@@ -7,6 +7,7 @@ from fastapi.concurrency import run_in_threadpool
 from fastapi.responses import FileResponse
 from pydantic import BaseModel, Field
 
+from orca_server.api import dto
 from orca_server.api.errors import ApiError
 from orca_server.api.jobs import Revision
 from orca_server.auth.dependencies import browser_user
@@ -60,13 +61,13 @@ async def read_chunk(request: Request) -> tuple[int, bytes, str]:
     return offset, bytes(body), digest
 
 
-@router.get("")
+@router.get("", response_model=dto.InputInfo, response_model_exclude_unset=True)
 def list_input(job_id: UUID, request: Request, _user: User = Depends(browser_user)):
     with request.app.state.sessions.begin() as db:
         return input_info(db, get_job(db, job_id))
 
 
-@router.post("/transfers", status_code=201)
+@router.post("/transfers", status_code=201, response_model=dto.TransferInfo, response_model_exclude_unset=True)
 def begin(job_id: UUID, data: TransferRequest, request: Request, response: Response, _user: User = Depends(browser_user)):
     with request.app.state.sessions.begin() as db:
         job = get_job(db, job_id, lock=True)
@@ -81,14 +82,14 @@ def begin(job_id: UUID, data: TransferRequest, request: Request, response: Respo
         return transfer_info(transfer)
 
 
-@router.get("/transfers/{transfer_id}")
+@router.get("/transfers/{transfer_id}", response_model=dto.TransferInfo, response_model_exclude_unset=True)
 def status(job_id: UUID, transfer_id: UUID, request: Request, _user: User = Depends(browser_user)):
     with request.app.state.sessions.begin() as db:
         get_job(db, job_id)
         return transfer_info(get_transfer(db, "draft", job_id, transfer_id))
 
 
-@router.put("/transfers/{transfer_id}/chunks")
+@router.put("/transfers/{transfer_id}/chunks", response_model=dto.OffsetInfo, response_model_exclude_unset=True, openapi_extra=dto.CHUNK_OPENAPI)
 async def chunk(job_id: UUID, transfer_id: UUID, request: Request, _user: User = Depends(browser_user)):
     offset, data, digest = await read_chunk(request)
 
@@ -102,7 +103,7 @@ async def chunk(job_id: UUID, transfer_id: UUID, request: Request, _user: User =
     return await run_in_threadpool(write)
 
 
-@router.post("/transfers/{transfer_id}/complete")
+@router.post("/transfers/{transfer_id}/complete", response_model=dto.PublishedInput, response_model_exclude_unset=True)
 def complete(job_id: UUID, transfer_id: UUID, data: Revision, request: Request, user: User = Depends(browser_user)):
     with request.app.state.sessions.begin() as db:
         job = get_job(db, job_id, lock=True)
@@ -110,7 +111,7 @@ def complete(job_id: UUID, transfer_id: UUID, data: Revision, request: Request, 
         return complete_draft(db, storage(request), job, transfer, data.revision, user)
 
 
-@router.delete("/transfers/{transfer_id}")
+@router.delete("/transfers/{transfer_id}", response_model=dto.AbandonedTransfer, response_model_exclude_unset=True)
 def abandon(job_id: UUID, transfer_id: UUID, data: AbandonRequest, request: Request, user: User = Depends(browser_user)):
     with request.app.state.sessions.begin() as db:
         job = get_job(db, job_id, lock=True)
@@ -121,7 +122,7 @@ def abandon(job_id: UUID, transfer_id: UUID, data: AbandonRequest, request: Requ
     return result
 
 
-@router.delete("/files/{entry_id}")
+@router.delete("/files/{entry_id}", response_model=dto.RevisionInfo, response_model_exclude_unset=True)
 def remove_input(job_id: UUID, entry_id: UUID, data: Revision, request: Request, user: User = Depends(browser_user)):
     with request.app.state.sessions.begin() as db:
         job = get_job(db, job_id, lock=True)
@@ -138,7 +139,7 @@ def remove_input(job_id: UUID, entry_id: UUID, data: Revision, request: Request,
         return {"revision": job.revision}
 
 
-@router.get("/files/{entry_id}")
+@router.get("/files/{entry_id}", response_class=FileResponse, responses=dto.FILE_RESPONSE)
 def download_input(job_id: UUID, entry_id: UUID, request: Request, _user: User = Depends(browser_user)):
     with request.app.state.sessions.begin() as db:
         job = get_job(db, job_id)

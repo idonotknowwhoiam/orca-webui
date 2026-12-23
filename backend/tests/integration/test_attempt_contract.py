@@ -116,9 +116,12 @@ def test_full_attempt_and_inventory_replay(migrated, api_client, fixture, outcom
         assert send(3, "inventory_complete", {"manifest_digest": digest}, observed).status_code == 200
         assert client.post(attempt + "/finalize", headers=auth, json=final).status_code == 409
         assert send(5, "inventory_complete", {"manifest_digest": digest}).status_code == 200
-        receipt = client.post(attempt + "/finalize", headers=auth, json=final)
-        assert receipt.status_code == 200, receipt.text
-        result = receipt.json()
+        from concurrent.futures import ThreadPoolExecutor
+        with ThreadPoolExecutor(max_workers=2) as pool:
+            receipts = list(pool.map(lambda _: client.post(attempt + "/finalize", headers=auth, json=final), range(2)))
+        assert all(receipt.status_code == 200 for receipt in receipts), [receipt.text for receipt in receipts]
+        assert receipts[0].json() == receipts[1].json()
+        result = receipts[0].json()
         assert result["outcome"] == outcome
         assert canonical_digest({key: value for key, value in result.items() if key != "receipt_digest"}) == result["receipt_digest"]
         assert client.get(attempt + "/receipt", headers=auth).json() == result

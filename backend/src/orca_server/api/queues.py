@@ -3,6 +3,7 @@ from uuid import UUID
 from fastapi import APIRouter, Depends, Request
 from pydantic import BaseModel, Field
 
+from orca_server.api import dto
 from orca_server.auth.dependencies import browser_user
 from orca_server.db import queue_lock
 from orca_server.jobs.queue import get_computer, pause, queue_info, reorder
@@ -23,14 +24,14 @@ class QueuePause(QueueRevision):
     paused: bool
 
 
-@router.get("/computers/{computer_id}/queue")
+@router.get("/computers/{computer_id}/queue", response_model=dto.QueueInfo, response_model_exclude_unset=True)
 def get_queue(computer_id: UUID, request: Request, _user: User = Depends(browser_user)):
     with request.app.state.sessions.begin() as db:
         queue_lock(db)
         return queue_info(db, get_computer(db, computer_id))
 
 
-@router.put("/computers/{computer_id}/queue/order")
+@router.put("/computers/{computer_id}/queue/order", response_model=dto.QueueInfo, response_model_exclude_unset=True)
 def order_queue(computer_id: UUID, data: QueueOrder, request: Request, user: User = Depends(browser_user)):
     with request.app.state.sessions.begin() as db:
         queue_lock(db)
@@ -40,7 +41,7 @@ def order_queue(computer_id: UUID, data: QueueOrder, request: Request, user: Use
         return queue_info(db, computer)
 
 
-@router.put("/computers/{computer_id}/queue/pause")
+@router.put("/computers/{computer_id}/queue/pause", response_model=dto.QueueInfo, response_model_exclude_unset=True)
 def pause_queue(computer_id: UUID, data: QueuePause, request: Request, user: User = Depends(browser_user)):
     with request.app.state.sessions.begin() as db:
         queue_lock(db)

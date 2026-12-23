@@ -4,6 +4,7 @@ from uuid import UUID
 from fastapi import APIRouter, Depends, Request
 from sqlalchemy import select
 
+from orca_server.api import dto
 from orca_server.api.errors import ApiError
 from orca_server.auth.dependencies import browser_user
 from orca_server.db import utcnow
@@ -31,14 +32,14 @@ def computer_info(db, computer: Computer, heartbeat: int) -> dict:
     return info
 
 
-@router.get("/computers")
+@router.get("/computers", response_model=list[dto.ComputerInfo], response_model_exclude_unset=True)
 def computers(request: Request, _user: User = Depends(browser_user)):
     with request.app.state.sessions.begin() as db:
         return [computer_info(db, computer, request.app.state.settings.server.heartbeat_seconds)
                 for computer in db.scalars(select(Computer).order_by(Computer.name))]
 
 
-@router.get("/computers/{computer_id}")
+@router.get("/computers/{computer_id}", response_model=dto.ComputerInfo, response_model_exclude_unset=True)
 def computer_detail(computer_id: UUID, request: Request, _user: User = Depends(browser_user)):
     with request.app.state.sessions.begin() as db:
         computer = db.get(Computer, computer_id)

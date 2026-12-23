@@ -11,6 +11,7 @@ from sqlalchemy.exc import SQLAlchemyError
 
 from orca_server.api import health, session, projects, jobs, input, agent, computers, attempts, queues, dashboard
 from orca_server.api.errors import error_response, register_errors
+from orca_server.api.dto import ErrorBody
 from orca_server.auth.identity import sync_identities
 from orca_server.config import ConfigError, Settings, load_settings
 from orca_server.db import create_db_engine, session_factory
@@ -67,7 +68,9 @@ def create_app(settings: Settings | None = None, static_root: Path | None = None
             await worker
             app.state.engine.dispose()
 
-    app = FastAPI(title="ORCA WebUI", version="1", lifespan=lifespan)
+    app = FastAPI(title="ORCA WebUI", version="1", lifespan=lifespan, responses={
+        status: {"model": ErrorBody} for status in (400, 401, 403, 404, 409, 410, 413, 422, 429, 503)
+    })
     register_errors(app)
     app.include_router(health.router, prefix="/api/v1")
     app.include_router(session.router, prefix="/api/v1")

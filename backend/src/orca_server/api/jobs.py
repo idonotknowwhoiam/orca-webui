@@ -5,6 +5,7 @@ from fastapi import APIRouter, Depends, Query, Request, Response
 from pydantic import BaseModel, Field, model_validator
 from sqlalchemy import select
 
+from orca_server.api import dto
 from orca_server.auth.dependencies import browser_user
 from orca_server.db import queue_lock
 from orca_server.files.storage import Storage
@@ -41,13 +42,13 @@ class SubmitJob(Revision):
     computer_id: UUID
 
 
-@router.post("/jobs", status_code=201)
+@router.post("/jobs", status_code=201, response_model=dto.JobInfo, response_model_exclude_unset=True)
 def add_job(data: NewJob, request: Request, user: User = Depends(browser_user)):
     with request.app.state.sessions.begin() as db:
         return job_info(db, create_job(db, user, data.project_id, data.title.strip()))
 
 
-@router.get("/jobs")
+@router.get("/jobs", response_model=dto.Page[dto.JobInfo], response_model_exclude_unset=True)
 def list_jobs(
     request: Request, cursor: UUID | None = None, limit: int = Query(50, ge=1, le=200),
     project_id: UUID | None = None, search: str | None = None, state: str | None = None,
@@ -78,13 +79,13 @@ def list_jobs(
                 "next_cursor": jobs[limit - 1].id if len(jobs) > limit else None}
 
 
-@router.get("/jobs/{job_id}")
+@router.get("/jobs/{job_id}", response_model=dto.JobInfo, response_model_exclude_unset=True)
 def job_detail(job_id: UUID, request: Request, _user: User = Depends(browser_user)):
     with request.app.state.sessions.begin() as db:
         return job_info(db, get_job(db, job_id))
 
 
-@router.patch("/jobs/{job_id}/draft")
+@router.patch("/jobs/{job_id}/draft", response_model=dto.JobInfo, response_model_exclude_unset=True)
 def update_draft(job_id: UUID, data: DraftPatch, request: Request, user: User = Depends(browser_user)):
     with request.app.state.sessions.begin() as db:
         queue_lock(db)
@@ -94,7 +95,7 @@ def update_draft(job_id: UUID, data: DraftPatch, request: Request, user: User = 
         return job_info(db, job)
 
 
-@router.post("/jobs/{job_id}/submit")
+@router.post("/jobs/{job_id}/submit", response_model=dto.JobInfo, response_model_exclude_unset=True)
 def submit_job(job_id: UUID, data: SubmitJob, request: Request, user: User = Depends(browser_user)):
     with request.app.state.sessions.begin() as db:
         queue_lock(db)
@@ -110,14 +111,14 @@ class MoveJob(Revision):
     position: int | None = Field(default=None, gt=0, le=2**63-1)
 
 
-@router.post("/jobs/{job_id}/move")
+@router.post("/jobs/{job_id}/move", response_model=dto.MoveInfo, response_model_exclude_unset=True)
 def move_job(job_id: UUID, data: MoveJob, request: Request, user: User = Depends(browser_user)):
     with request.app.state.sessions.begin() as db:
         queue_lock(db)
         return move(db, get_job(db, job_id, lock=True), user, data)
 
 
-@router.post("/jobs/{job_id}/cancel")
+@router.post("/jobs/{job_id}/cancel", response_model=dto.JobInfo, response_model_exclude_unset=True)
 def cancel_job(job_id: UUID, data: Revision, request: Request, user: User = Depends(browser_user)):
     with request.app.state.sessions.begin() as db:
         queue_lock(db)
@@ -126,7 +127,7 @@ def cancel_job(job_id: UUID, data: Revision, request: Request, user: User = Depe
         return job_info(db, job)
 
 
-@router.post("/jobs/{job_id}/retry")
+@router.post("/jobs/{job_id}/retry", response_model=dto.JobInfo, response_model_exclude_unset=True)
 def retry_job(job_id: UUID, data: Revision, request: Request, user: User = Depends(browser_user)):
     with request.app.state.sessions.begin() as db:
         queue_lock(db)
@@ -145,7 +146,7 @@ class DependencySet(Revision):
     items: list[DependencyItem]
 
 
-@router.put("/jobs/{job_id}/dependencies")
+@router.put("/jobs/{job_id}/dependencies", response_model=dto.JobInfo, response_model_exclude_unset=True)
 def update_dependencies(job_id: UUID, data: DependencySet, request: Request, user: User = Depends(browser_user)):
     from orca_server.jobs.dependencies import replace_dependencies
 
@@ -165,7 +166,7 @@ class DeleteJob(Revision):
     confirm: Literal[True]
 
 
-@router.post("/jobs/{job_id}/archive")
+@router.post("/jobs/{job_id}/archive", response_model=dto.JobInfo, response_model_exclude_unset=True)
 def archive_job(job_id: UUID, data: ArchiveJob, request: Request, user: User = Depends(browser_user)):
     from orca_server.jobs.history import archive
 

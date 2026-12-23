@@ -125,6 +125,10 @@ def job_info(db: Session, job: Job) -> dict:
         "final_metrics": final_metrics(db, latest) if latest else [],
         "termination_reason": latest.termination_reason if latest else None,
         "finalized_at": latest.finalized_at if latest else None,
+        "started_at": latest.started_at if latest else None,
+        "process_finished_at": latest.process_finished_at if latest else None,
+        "elapsed_seconds": max(0, ((latest.process_finished_at or utcnow()) - latest.started_at).total_seconds())
+            if latest and latest.started_at else None,
         "stop_pending": bool(latest and latest.stop_command_id and latest.finalized_at is None), "block_reason": readiness(db, job)[1] if job.state in ("waiting_dependency", "blocked") else None,
     }
 

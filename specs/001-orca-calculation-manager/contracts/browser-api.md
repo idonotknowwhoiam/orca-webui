@@ -17,7 +17,7 @@ Cookie session_id (HttpOnly, Secure on HTTPS, SameSite=Lax, Path=/). Mutations u
 | POST /projects | {name, description?} | 201 project |
 | GET /projects/{id} | — | 200 project detail |
 | GET /dashboard | — | 200 {active_jobs, counts: {waiting, blocked, completed}, latest_results, computers} |
-| GET /computers | — | 200 [{id, name, active, online, last_seen_at, orca_version, configured_cores, configured_memory_mib, cpu_pct, ram_used_bytes, ram_total_bytes, disk_free_bytes, disk_total_bytes, queue_paused, queue_revision, reconciliation_required, reconciliation_reason?, active_job}] |
+| GET /computers | — | 200 [{id, name, active, online, last_seen_at, orca_version, configured_cores, configured_memory_mib, cpu_pct, ram_used_bytes, ram_total_bytes, disk_free_bytes, disk_total_bytes, queue_paused, queue_revision, reconciliation_required, reconciliation_reason?, health_message?, observed_at?, active_job, queue_link}] |
 | GET /computers/{id} | — | 200 computer detail with queue link |
 
 ## Jobs and input drafts
@@ -31,7 +31,7 @@ JobSummary {id, title, project_id, project_name, author, created_at, state, revi
 | GET /jobs/{id} | — | 200 JobDetail |
 | PATCH /jobs/{id}/draft | {revision, title?, computer_id?, main_input_path?} | 200 current JobDetail, only draft |
 | PUT /jobs/{id}/dependencies | {revision, items: [{source_job_id, source_path, target_path}]} | 200 JobDetail, validates full set and acyclicity |
-| GET /jobs/{id}/input | — | 200 {revision, main_input_path, frozen, uploaded_entries, prepared_entries?, dependencies, pending_transfers}; entries {id, relative_path, size_bytes, sha256} |
+| GET /jobs/{id}/input | — | 200 {revision, main_input_path, frozen, uploaded_entries, prepared_entries?, dependencies, pending_transfers}; entries {id, kind, relative_path, size_bytes, sha256, provenance?} |
 | POST /jobs/{id}/input/transfers | {client_transfer_id, revision, relative_path, size_bytes, sha256} | 201/200 {transfer_id, committed_offset, state}; idempotent same metadata |
 | GET /jobs/{id}/input/transfers/{transfer_id} | — | 200 {transfer_id, client_transfer_id, relative_path, size_bytes, sha256, committed_offset, expected_revision, state, published_revision?} |
 | PUT /jobs/{id}/input/transfers/{transfer_id}/chunks | raw body and chunk headers below | 200 {committed_offset} |
@@ -66,7 +66,7 @@ Repeated stop/cancel accepted idempotently when the same operation already appli
 
 ## Attempts, files, output and progress
 
-AttemptSummary {id, number, job_id, computer_id, state, accepted_at, started_at, process_finished_at, finalized_at, orca_version, resources: {nprocs, memory_budget_mib, maxcore_mib}, technical_status, stop_pending}. ResultCheck {key, required, status, evidence, checked_at}. FileEntry {id, kind, relative_path, size_bytes, sha256}. MetricSample {cursor, kind, stage, iteration?, point?, value, unit?, observed_at}.
+AttemptSummary {id, number, job_id, computer_id, state, accepted_at, started_at, process_finished_at, finalized_at, orca_version, resources: {nprocs, memory_budget_mib, maxcore_mib}, technical_status, stop_pending}. ResultCheck {key, required, status, evidence, checked_at}. FileEntry {id, kind, relative_path, size_bytes, sha256, provenance?}; provenance {source_job_uuid, source_attempt_uuid, source_path, source_digest}. MetricSample {cursor, kind, stage, iteration?, point?, value, unit?, observed_at}.
 
 | Method / path | Request | Success |
 | --- | --- | --- |

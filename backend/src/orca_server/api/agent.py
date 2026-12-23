@@ -6,6 +6,7 @@ from fastapi.concurrency import run_in_threadpool
 from fastapi.responses import FileResponse
 from pydantic import AwareDatetime, BaseModel, Field, model_validator
 
+from orca_server.api import dto
 from orca_server.api.errors import ApiError
 from orca_server.api.input import read_chunk, storage
 from orca_server.auth.dependencies import agent_computer, bind_installation, installed_computer
@@ -99,7 +100,7 @@ class Finalize(BaseModel):
     terminal_event_seq: int = Field(gt=0, le=2**63-1)
 
 
-@router.post("/poll")
+@router.post("/poll", response_model=dto.PollInfo, response_model_exclude_unset=True)
 def poll(data: Poll, request: Request, computer: Computer = Depends(agent_computer)):
     bind_installation(request.app.state.sessions, computer.id, data.installation_id)
     with request.app.state.sessions.begin() as db:
@@ -109,7 +110,7 @@ def poll(data: Poll, request: Request, computer: Computer = Depends(agent_comput
     return result
 
 
-@router.get("/attempts/{attempt_id}")
+@router.get("/attempts/{attempt_id}", response_model=dto.AgentStatus, response_model_exclude_unset=True)
 def attempt_status(attempt_id: UUID, request: Request, computer: Computer = Depends(installed_computer)):
     with request.app.state.sessions.begin() as db:
         receipt = finalize.existing_receipt(db, attempt_id, computer)
@@ -118,14 +119,14 @@ def attempt_status(attempt_id: UUID, request: Request, computer: Computer = Depe
         return attempts.attempt_status(db, attempts.get_attempt(db, attempt_id, computer))
 
 
-@router.post("/attempts/{attempt_id}/accept")
+@router.post("/attempts/{attempt_id}/accept", response_model=dto.AgentStatus, response_model_exclude_unset=True)
 def accept(attempt_id: UUID, data: Accept, request: Request, computer: Computer = Depends(installed_computer)):
     with request.app.state.sessions.begin() as db:
         queue_lock(db)
         return attempts.accept(db, attempts.get_attempt(db, attempt_id, computer, lock=True), data.manifest_id, data.digest)
 
 
-@router.get("/attempts/{attempt_id}/input-manifest")
+@router.get("/attempts/{attempt_id}/input-manifest", response_model=dto.InputManifest, response_model_exclude_unset=True)
 def input_manifest(attempt_id: UUID, request: Request, computer: Computer = Depends(installed_computer)):
     with request.app.state.sessions.begin() as db:
         attempt = attempts.get_attempt(db, attempt_id, computer)
@@ -135,7 +136,7 @@ def input_manifest(attempt_id: UUID, request: Request, computer: Computer = Depe
                 "provenance": [entry_info(entry, blob) for entry, blob in entries(db, manifest.id) if entry.source_job_uuid]}
 
 
-@router.get("/attempts/{attempt_id}/input-files/{entry_id}")
+@router.get("/attempts/{attempt_id}/input-files/{entry_id}", response_class=FileResponse, responses=dto.FILE_RESPONSE)
 def input_file(attempt_id: UUID, entry_id: UUID, request: Request, computer: Computer = Depends(installed_computer)):
     with request.app.state.sessions.begin() as db:
         attempt = attempts.get_attempt(db, attempt_id, computer)
@@ -147,27 +148,27 @@ def input_file(attempt_id: UUID, entry_id: UUID, request: Request, computer: Com
                             filename=PurePosixPath(entry.relative_path).name, headers={"X-File-SHA256": blob.sha256})
 
 
-@router.post("/attempts/{attempt_id}/authorize-launch")
+@router.post("/attempts/{attempt_id}/authorize-launch", response_model=dto.LaunchPermission, response_model_exclude_unset=True)
 def authorize(attempt_id: UUID, data: Authorization, request: Request, computer: Computer = Depends(installed_computer)):
     with request.app.state.sessions.begin() as db:
         queue_lock(db)
         return attempts.authorize(db, attempts.get_attempt(db, attempt_id, computer, lock=True), data)
 
 
-@router.post("/attempts/{attempt_id}/events")
+@router.post("/attempts/{attempt_id}/events", response_model=dto.AgentStatus, response_model_exclude_unset=True)
 def event(attempt_id: UUID, data: Event, request: Request, computer: Computer = Depends(installed_computer)):
     with request.app.state.sessions.begin() as db:
         queue_lock(db)
         return attempts.event(db, attempts.get_attempt(db, attempt_id, computer, lock=True), data)
 
 
-@router.get("/attempts/{attempt_id}/stop")
+@router.get("/attempts/{attempt_id}/stop", response_model=dto.StopInfo, response_model_exclude_unset=True)
 def stop(attempt_id: UUID, request: Request, computer: Computer = Depends(installed_computer)):
     with request.app.state.sessions.begin() as db:
         return {"stop": dispatch.stop_info(attempts.get_attempt(db, attempt_id, computer))}
 
 
-@router.get("/attempts/{attempt_id}/logs/{channel}/status")
+@router.get("/attempts/{attempt_id}/logs/{channel}/status", response_model=dto.LogStatus, response_model_exclude_unset=True)
 def log_status(attempt_id: UUID, channel: str, request: Request, computer: Computer = Depends(installed_computer)):
     with request.app.state.sessions.begin() as db:
         attempts.get_attempt(db, attempt_id, computer)
@@ -177,7 +178,7 @@ def log_status(attempt_id: UUID, channel: str, request: Request, computer: Compu
                 "sha256": blob.sha256 if blob else None}
 
 
-@router.put("/attempts/{attempt_id}/logs/{channel}/chunks")
+@router.put("/attempts/{attempt_id}/logs/{channel}/chunks", response_model=dto.OffsetInfo, response_model_exclude_unset=True, openapi_extra=dto.CHUNK_OPENAPI)
 async def log_chunk(attempt_id: UUID, channel: str, request: Request, computer: Computer = Depends(installed_computer)):
     offset, data, digest = await read_chunk(request)
 
@@ -200,7 +201,7 @@ async def log_chunk(attempt_id: UUID, channel: str, request: Request, computer: 
     return result
 
 
-@router.post("/attempts/{attempt_id}/logs/{channel}/seal")
+@router.post("/attempts/{attempt_id}/logs/{channel}/seal", response_model=dto.LogSeal, response_model_exclude_unset=True)
 def log_seal(attempt_id: UUID, channel: str, data: FileMetadata, request: Request, computer: Computer = Depends(installed_computer)):
     with request.app.state.sessions.begin() as db:
         attempt = attempts.get_attempt(db, attempt_id, computer, lock=True)
@@ -212,7 +213,7 @@ def log_seal(attempt_id: UUID, channel: str, data: FileMetadata, request: Reques
         return {"file_entry_id": log_object_id(attempt_id, channel), "size_bytes": blob.size_bytes, "sha256": blob.sha256, "sealed": True}
 
 
-@router.post("/attempts/{attempt_id}/result-manifest", status_code=201)
+@router.post("/attempts/{attempt_id}/result-manifest", status_code=201, response_model=dto.InventoryInfo, response_model_exclude_unset=True)
 def declare(attempt_id: UUID, data: Inventory, request: Request, response: Response, computer: Computer = Depends(installed_computer)):
     with request.app.state.sessions.begin() as db:
         attempt = attempts.get_attempt(db, attempt_id, computer, lock=True)
@@ -223,7 +224,7 @@ def declare(attempt_id: UUID, data: Inventory, request: Request, response: Respo
         return result
 
 
-@router.get("/attempts/{attempt_id}/result-manifest")
+@router.get("/attempts/{attempt_id}/result-manifest", response_model=dto.InventoryInfo, response_model_exclude_unset=True)
 def inventory(attempt_id: UUID, request: Request, computer: Computer = Depends(installed_computer)):
     with request.app.state.sessions.begin() as db:
         attempt = attempts.get_attempt(db, attempt_id, computer)
@@ -232,14 +233,14 @@ def inventory(attempt_id: UUID, request: Request, computer: Computer = Depends(i
         return finalize.inventory_info(db, db.get(Manifest, attempt.result_manifest_id))
 
 
-@router.get("/attempts/{attempt_id}/transfers/{transfer_id}")
+@router.get("/attempts/{attempt_id}/transfers/{transfer_id}", response_model=dto.TransferInfo, response_model_exclude_unset=True)
 def transfer_status(attempt_id: UUID, transfer_id: UUID, request: Request, computer: Computer = Depends(installed_computer)):
     with request.app.state.sessions.begin() as db:
         attempts.get_attempt(db, attempt_id, computer)
         return transfer_info(get_transfer(db, "attempt", attempt_id, transfer_id))
 
 
-@router.put("/attempts/{attempt_id}/transfers/{transfer_id}/chunks")
+@router.put("/attempts/{attempt_id}/transfers/{transfer_id}/chunks", response_model=dto.OffsetInfo, response_model_exclude_unset=True, openapi_extra=dto.CHUNK_OPENAPI)
 async def transfer_chunk(attempt_id: UUID, transfer_id: UUID, request: Request, computer: Computer = Depends(installed_computer)):
     offset, data, digest = await read_chunk(request)
 
@@ -252,7 +253,7 @@ async def transfer_chunk(attempt_id: UUID, transfer_id: UUID, request: Request, 
     return await run_in_threadpool(write)
 
 
-@router.post("/attempts/{attempt_id}/transfers/{transfer_id}/complete")
+@router.post("/attempts/{attempt_id}/transfers/{transfer_id}/complete", response_model=dto.PublishedResult, response_model_exclude_unset=True)
 def transfer_complete(attempt_id: UUID, transfer_id: UUID, request: Request, computer: Computer = Depends(installed_computer)):
     with request.app.state.sessions.begin() as db:
         attempt = attempts.get_attempt(db, attempt_id, computer, lock=True)
@@ -260,26 +261,39 @@ def transfer_complete(attempt_id: UUID, transfer_id: UUID, request: Request, com
         return finalize.publish_result_file(db, storage(request), attempt, transfer)
 
 
-@router.post("/attempts/{attempt_id}/finalize")
+def replay_finalize(receipt, data: Finalize):
+    result = finalize.receipt_info(receipt)
+    if receipt.manifest_id != data.manifest_id or receipt.manifest_digest != data.manifest_digest:
+        raise ApiError(409, "manifest_conflict", "Finalization differs from saved receipt")
+    return result
+
+
+@router.post("/attempts/{attempt_id}/finalize", response_model=dto.Receipt, response_model_exclude_unset=True)
 def finish(attempt_id: UUID, data: Finalize, request: Request, computer: Computer = Depends(installed_computer)):
     with request.app.state.sessions.begin() as db:
         receipt = finalize.existing_receipt(db, attempt_id, computer)
         if receipt is not None:
-            if receipt.manifest_id != data.manifest_id or receipt.manifest_digest != data.manifest_digest:
-                raise ApiError(409, "manifest_conflict", "Finalization differs from saved receipt")
-            return finalize.receipt_info(receipt)
-        attempt = attempts.get_attempt(db, attempt_id, computer)
+            return replay_finalize(receipt, data)
+        try:
+            attempt = attempts.get_attempt(db, attempt_id, computer, lock=True)
+        except ApiError as exc:
+            if exc.status == 404 and (receipt := finalize.existing_receipt(db, attempt_id, computer)) is not None:
+                return replay_finalize(receipt, data)
+            raise
+        receipt = finalize.existing_receipt(db, attempt_id, computer)
+        if receipt is not None:
+            return replay_finalize(receipt, data)
         technical, checks = finalize.evaluate(db, storage(request), attempt, data.manifest_id, data.manifest_digest, data.terminal_event_seq)
     with request.app.state.sessions.begin() as db:
         queue_lock(db)
         receipt = finalize.existing_receipt(db, attempt_id, computer)
         if receipt is not None:
-            return finalize.receipt_info(receipt)
+            return replay_finalize(receipt, data)
         attempt = attempts.get_attempt(db, attempt_id, computer, lock=True)
         return finalize.finalize(db, attempt, data.manifest_id, data.manifest_digest, data.terminal_event_seq, technical, checks)
 
 
-@router.get("/attempts/{attempt_id}/receipt")
+@router.get("/attempts/{attempt_id}/receipt", response_model=dto.Receipt, response_model_exclude_unset=True)
 def receipt(attempt_id: UUID, request: Request, computer: Computer = Depends(installed_computer)):
     with request.app.state.sessions.begin() as db:
         existing = finalize.existing_receipt(db, attempt_id, computer)
