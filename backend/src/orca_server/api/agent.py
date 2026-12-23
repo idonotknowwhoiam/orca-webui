@@ -17,7 +17,7 @@ from orca_server.jobs import attempts, dispatch, finalize
 from orca_server.models.identity import Computer
 from orca_server.models.jobs import Job, Manifest, ManifestEntry
 from orca_server.models.storage import FileBlob
-from orca_server.monitoring.parser import parse_progress
+from orca_server.monitoring.ingest import parse_progress
 
 router = APIRouter(prefix="/agent", tags=["agent"])
 

@@ -52,6 +52,10 @@ def result_checks(attempt, stdout: Path, stderr: Path, input_text: str) -> tuple
     point = None
     total = None
     frequencies = 0
+    # The input declaration is the authority for the number of required relaxed scan points.
+    scan_input = '\n'.join(line.split('#', 1)[0] for line in input_text.splitlines())
+    scan_counts = re.findall(r'=\s*[+-]?[\d.]+\s*,\s*[+-]?[\d.]+\s*,\s*(\d+)\b', scan_input)
+    expected_points = int(scan_counts[0]) if len(scan_counts) == 1 else None
     imaginary = 0
 
     def record(key, status, channel, offset, text):
@@ -92,15 +96,17 @@ def result_checks(attempt, stdout: Path, stderr: Path, input_text: str) -> tuple
                         if point is not None:
                             record('scan', 'fail', channel, offset, text)
                     elif 'CONVERGED' in text:
-                        record('optimization', 'pass', channel, offset, text)
+                        if 'neb' not in required or statuses.get('neb') == 'pass':
+                            record('optimization', 'pass', channel, offset, text)
                         if point is not None:
                             converged_points.add(point)
                 if found := FREQUENCY.match(text):
                     frequencies += 1
                     imaginary += float(found.group(1)) < 0
-    if (total and len(scan_points) == total and min(scan_points) == 1 and max(scan_points) == total
+    if (expected_points and (total is None or total == expected_points) and len(scan_points) == expected_points
+            and min(scan_points) == 1 and max(scan_points) == expected_points
             and converged_points == scan_points and statuses.get('scan') != 'fail'):
-        record('scan', 'pass', 'stdout', 0, f'{total} scan points converged')
+        record('scan', 'pass', 'stdout', 0, f'{expected_points} scan points converged')
     technical = 'succeeded' if attempt.termination_reason == 'exited' and attempt.exit_code == 0 and normal else 'failed'
     checked_at = utcnow().isoformat()
     checks = [

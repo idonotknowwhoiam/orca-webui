@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, onBeforeUnmount, onMounted, ref } from 'vue'
+import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import Select from 'primevue/select'
 import { getJob, statusLabel, type Job } from '../api/jobs'
@@ -42,6 +42,7 @@ async function poll() {
   if (!stopped) timer = setTimeout(poll, 5000)
 }
 function selectAttempt() { void router.replace({ query: { ...route.query, attempt: selectedAttempt.value || undefined } }) }
+watch(() => route.query.attempt, value => { selectedAttempt.value = typeof value === 'string' ? value : null })
 onMounted(poll)
 onBeforeUnmount(() => { stopped = true; controller?.abort(); if (timer) clearTimeout(timer) })
 </script>

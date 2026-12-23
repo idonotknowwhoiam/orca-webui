@@ -1,7 +1,7 @@
 from uuid import uuid4
 
 from orca_server.models.storage import LogStream
-from orca_server.monitoring.parser import parse_progress
+from orca_server.monitoring.ingest import parse_progress, _contexts
 
 
 class SampleCollector:
@@ -31,17 +31,20 @@ def test_orca_61_scf_table_and_cursor_recovery(tmp_path):
     db = SampleCollector()
     parse_progress(db, stream, path)
     assert [(sample.kind, sample.iteration) for sample in db.samples] == [
-        ("scf_energy", 1), ("scf_delta_energy", 1),
+        ("scf_energy", 1), ("scf_delta_energy", 1), ("scf_rms_density", 1), ("scf_max_density", 1),
     ]
     assert stream.parser_offset == len(first)
 
     # A fresh parser must reconstruct the state from the durable prefix.
+    _contexts.clear()
     stream.committed_offset = len(first + rest)
     db = SampleCollector()
     parse_progress(db, stream, path)
     assert [(sample.kind, sample.iteration, sample.value) for sample in db.samples] == [
         ("scf_energy", 2, -1.1245678901),
         ("scf_delta_energy", 2, -1.11e-3),
+        ("scf_rms_density", 2, 1e-7),
+        ("scf_max_density", 2, 2e-7),
         ("final_energy", None, -1.1245678901),
     ]
     assert stream.parser_offset == len(first + rest)

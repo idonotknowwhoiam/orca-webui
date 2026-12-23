@@ -4,11 +4,12 @@ import type { Attempt, FileEntry } from '../api/jobs'
 
 export interface Check { key: string; required: boolean; status: string; evidence: { message?: string } | null }
 export interface AttemptDetail extends Attempt { checks: Check[]; elapsed_seconds: number | null; last_update: string }
-export interface Sample { cursor: number; kind: string; stage: string; iteration: number | null; point: number | null; value: number; unit: string }
+export interface Sample { cursor: number; kind: string; stage: string; iteration: number | null; point: number | null; value: number; unit: string | null }
 export interface AttemptFileInfo { prepared_input_entries: FileEntry[]; result_entries: FileEntry[]; executed_input_entry: FileEntry | null }
 export interface Progress {
   samples: Sample[]; next_cursor: number; current_stage: string | null; iteration: number | null
   elapsed_seconds: number | null; checks: Check[]; last_update: string; final: boolean
+  completed_points: number | null; total_points: number | null
 }
 
 export function useAttemptPolling(attemptId: Ref<string | null>) {
@@ -32,7 +33,7 @@ export function useAttemptPolling(attemptId: Ref<string | null>) {
   watch(attemptId, (id) => {
     stop()
     detail.value = null; files.value = null; progress.value = null
-    samples.value = []; stdout.value = ''; stderr.value = ''; lastUpdate.value = null
+    samples.value = []; stdout.value = ''; stderr.value = ''; lastUpdate.value = null; error.value = ''
     if (!id) return
     const current = generation
     let cursor = 0
@@ -46,12 +47,17 @@ export function useAttemptPolling(attemptId: Ref<string | null>) {
         const info = await api<AttemptDetail>(base, { signal })
         if (current !== generation) return
         detail.value = info
-        files.value = await api<AttemptFileInfo>(base + '/files', { signal })
-        const snapshot = await api<Progress>(base + '/progress?after_cursor=' + cursor, { signal })
+        const nextFiles = await api<AttemptFileInfo>(base + '/files', { signal })
         if (current !== generation) return
-        progress.value = snapshot
-        samples.value.push(...snapshot.samples)
-        cursor = snapshot.next_cursor
+        files.value = nextFiles
+        for (let page = 0; page < 5; page++) {
+          const snapshot = await api<Progress>(base + '/progress?limit=1000&after_cursor=' + cursor, { signal })
+          if (current !== generation) return
+          progress.value = snapshot
+          samples.value = [...samples.value, ...snapshot.samples.filter(sample => sample.cursor > cursor)].slice(-50_000)
+          cursor = snapshot.next_cursor
+          if (snapshot.samples.length < 1000) break
+        }
         for (const channel of ['stdout', 'stderr'] as const) {
           const result = await api<{ data_base64: string; next_offset: number; committed_offset: number; final: boolean }>(
             base + `/logs/${channel}?offset=${offsets[channel]}`, { signal })

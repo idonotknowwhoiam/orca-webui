@@ -1,4 +1,5 @@
 from contextlib import asynccontextmanager
+import asyncio
 import logging
 import os
 from pathlib import Path
@@ -15,6 +16,7 @@ from orca_server.config import ConfigError, Settings, load_settings
 from orca_server.db import create_db_engine, session_factory
 from orca_server.files.recovery import reconcile_storage
 from orca_server.files.storage import Storage
+from orca_server.monitoring.ingest import recover_progress
 
 logger = logging.getLogger(__name__)
 
@@ -29,15 +31,35 @@ def create_app(settings: Settings | None = None, static_root: Path | None = None
             app.state.login_limiter = session.LoginLimiter()
             with app.state.sessions.begin() as db:
                 sync_identities(db, app.state.settings)
-            app.state.storage_recovery_failures = reconcile_storage(app.state.sessions, Storage(app.state.settings.server.file_root))
+            storage = Storage(app.state.settings.server.file_root)
+            app.state.storage_recovery_failures = reconcile_storage(app.state.sessions, storage)
+            if not app.state.storage_recovery_failures:
+                recover_progress(app.state.sessions, storage)
         except (ConfigError, SQLAlchemyError, OSError):
             logger.error("Server initialization failed; check configuration and database migration")
             if hasattr(app.state, "engine"):
                 app.state.engine.dispose()
             raise RuntimeError("Server initialization failed") from None
+        stop = asyncio.Event()
+
+        async def parse_pending():
+            while not stop.is_set():
+                try:
+                    await asyncio.wait_for(stop.wait(), timeout=5)
+                except TimeoutError:
+                    if app.state.storage_recovery_failures:
+                        continue
+                    try:
+                        await asyncio.to_thread(recover_progress, app.state.sessions, storage)
+                    except (SQLAlchemyError, OSError):
+                        logger.warning("Deferred progress recovery failed")
+
+        worker = asyncio.create_task(parse_pending())
         try:
             yield
         finally:
+            stop.set()
+            await worker
             app.state.engine.dispose()
 
     app = FastAPI(title="ORCA WebUI", version="1", lifespan=lifespan)

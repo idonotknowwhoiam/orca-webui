@@ -16,10 +16,11 @@ from orca_server.jobs.attempts import get_attempt, summary
 from orca_server.jobs.drafts import get_job
 from orca_server.models.attempts import Attempt
 from orca_server.models.identity import User
-from orca_server.models.jobs import ManifestEntry
+from orca_server.models.jobs import ManifestEntry, Job
 from orca_server.models.monitoring import MetricSample, ResultCheck
 from orca_server.models.storage import FileBlob
-from orca_server.monitoring.parser import parse_progress
+from orca_server.monitoring.ingest import parse_progress
+from orca_server.monitoring.checks import classify_input
 
 router = APIRouter(tags=["attempts"])
 
@@ -33,6 +34,33 @@ def checks(db, attempt_id):
     return [{"key": check.check_key, "required": check.required, "status": check.status,
              "evidence": check.evidence, "checked_at": check.checked_at}
             for check in db.scalars(select(ResultCheck).where(ResultCheck.attempt_id == attempt_id).order_by(ResultCheck.check_key))]
+
+
+def current_checks(db, attempt: Attempt, files):
+    result = checks(db, attempt.id)
+    if result:
+        return result
+    job = db.get(Job, attempt.job_id)
+    entry = db.scalar(select(ManifestEntry).where(ManifestEntry.manifest_id == attempt.prepared_manifest_id,
+                                                  ManifestEntry.relative_path == job.main_input_path))
+    required = {"technical", "error_markers"}
+    if entry is not None:
+        try:
+            text = files.blob_path(entry.blob_id).read_text(encoding="utf-8")
+            required.update(classify_input(text))
+        except (OSError, UnicodeError):
+            required.add("applicability")
+    return [{"key": key, "required": True, "status": "not_run", "evidence": {"message": "Awaiting complete result inventory and log"},
+             "checked_at": None} for key in sorted(required)]
+
+
+def final_metrics(db, attempt: Attempt):
+    if attempt.finalized_at is None:
+        return []
+    rows = db.scalars(select(MetricSample).where(MetricSample.attempt_id == attempt.id,
+                      MetricSample.kind.in_(["final_energy", "neb_barrier", "scan_completed", "opt_rms_gradient", "opt_max_gradient"]))
+                      .distinct(MetricSample.kind).order_by(MetricSample.kind, MetricSample.id.desc()))
+    return [{"kind": row.kind, "value": row.value, "unit": row.unit, "stage": row.stage} for row in rows]
 
 
 def scoped_entry(db, attempt: Attempt, entry_id: UUID):
@@ -58,10 +86,10 @@ def list_attempts(job_id: UUID, request: Request, cursor: int | None = Query(Non
 def detail(attempt_id: UUID, request: Request, _user: User = Depends(browser_user)):
     with request.app.state.sessions.begin() as db:
         attempt = get_attempt(db, attempt_id)
-        return {**summary(attempt), "checks": checks(db, attempt.id),
+        return {**summary(attempt), "checks": current_checks(db, attempt, storage(request)),
                 "provenance": [entry_info(entry, blob) for entry, blob in entries(db, attempt.prepared_manifest_id) if entry.source_job_uuid],
                 "elapsed_seconds": elapsed(attempt), "last_update": attempt.process_finished_at or attempt.started_at or attempt.reserved_at,
-                "final_metrics": []}
+                "final_metrics": final_metrics(db, attempt)}
 
 
 @router.get("/attempts/{attempt_id}/files")
@@ -134,15 +162,17 @@ def progress(attempt_id: UUID, request: Request, after_cursor: int = Query(0, ge
         path = files.blob_path(log_object_id(attempt.id, "stdout"))
         if not path.exists():
             path = files.part_path(log_object_id(attempt.id, "stdout"))
-        if log.parser_offset < log.committed_offset:
-            parse_progress(db, log, path)
-            db.flush()
+        parser = parse_progress(db, log, path)
+        db.flush()
         rows = db.scalars(select(MetricSample).where(MetricSample.attempt_id == attempt.id, MetricSample.id > after_cursor)
                           .order_by(MetricSample.id).limit(limit)).all()
         latest = db.scalar(select(MetricSample).where(MetricSample.attempt_id == attempt.id).order_by(MetricSample.id.desc()).limit(1))
         return {"samples": [{"cursor": row.id, **{field: getattr(row, field) for field in (
             "kind", "stage", "iteration", "point", "value", "unit", "observed_at",
         )}} for row in rows], "next_cursor": rows[-1].id if rows else after_cursor,
-            "current_stage": latest.stage if latest else None, "iteration": latest.iteration if latest else None,
-            "elapsed_seconds": elapsed(attempt), "checks": checks(db, attempt.id),
+            "current_stage": parser.stage if parser.stage != 'unknown' else (latest.stage if latest else None),
+            "iteration": parser.iteration or (latest.iteration if latest else None),
+            "completed_points": parser.completed_points if parser.total_points or parser.completed_points else None,
+            "total_points": parser.total_points,
+            "elapsed_seconds": elapsed(attempt), "checks": current_checks(db, attempt, storage(request)),
             "last_update": log.updated_at, "final": attempt.finalized_at is not None}

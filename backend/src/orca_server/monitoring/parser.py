@@ -1,49 +1,131 @@
-"""Incremental parser for the synthetic and supported SCF/SP log patterns."""
-
+"""Streaming ORCA 6.1 progress parser. Context is reproducible from complete log lines."""
+from dataclasses import dataclass
 import math
 import re
 
-from sqlalchemy.orm import Session
+from orca_server.monitoring.checks import VERSION, FREQUENCY, SCAN_POINT
 
-from orca_server.models.monitoring import MetricSample
-from orca_server.models.storage import LogStream
-
-SCF_ROW = re.compile(r"^\s*(\d+)\s+(-?\d+\.\d+(?:[Ee][+-]?\d+)?)\s+(-?\d+\.\d+(?:[Ee][+-]?\d+)?)")
-SCF_HEADER = re.compile(r"^\s*iter(?:ation)?\s+Energy\s+\(Eh\)\s+Delta-E\b", re.I)
-SCF_END = re.compile(r"\bSCF\s+(?:NOT\s+)?CONVERGED\b", re.I)
-FINAL_ENERGY = re.compile(r"FINAL SINGLE POINT ENERGY\s+(-?\d+\.\d+(?:[Ee][+-]?\d+)?)")
+NUMBER = r'[+-]?(?:\d+(?:\.\d*)?|\.\d+)(?:[EeDd][+-]?\d+)?'
+SCF_ROW = re.compile(rf'^\s*(\d+)\s+({NUMBER})\s+({NUMBER})(?:\s+({NUMBER})\s+({NUMBER}))?')
+SCF_HEADER = re.compile(r'^\s*iter(?:ation)?\s+Energy\s+\(Eh\)\s+Delta-E\b', re.I)
+SCF_END = re.compile(r'\bSCF\s+(?:NOT\s+)?CONVERGED\b', re.I)
+FINAL_ENERGY = re.compile(rf'FINAL SINGLE POINT ENERGY\s+({NUMBER})', re.I)
+OPT_CYCLE = re.compile(r'GEOMETRY OPTIMIZATION CYCLE\s+(\d+)', re.I)
+OPT_CRITERION = re.compile(rf'^\s*(Energy change|RMS gradient|MAX gradient|RMS step|MAX step)\s+({NUMBER})\s+({NUMBER})\s+(YES|NO)\b', re.I)
+NEB_ITERATION = re.compile(r'^\s*(?:NEB\s+)?ITERATION\s+(\d+)\b', re.I)
+NEB_VALUE = re.compile(rf'^\s*(MAX FORCE|RMS FORCE|BARRIER)\s+({NUMBER})(?:\s+(Eh|eV|kcal/mol))?', re.I)
+SCAN_COORDINATE = re.compile(rf'^\s*SCAN COORDINATE\s+({NUMBER})', re.I)
+IRC_STEP = re.compile(r'\bIRC\s+(?:STEP|ITERATION)\s+(\d+)', re.I)
 MAX_LINE = 1024 * 1024
 
 
-def parse_progress(db: Session, stream: LogStream, path) -> None:
-    if stream.channel != "stdout" or not path.exists():
-        return
-    # Reconstruct context from the confirmed prefix, then publish only new rows.
-    stage = "unknown"
-    in_scf_table = False
-    with path.open("rb") as file:
-        while file.tell() < stream.committed_offset:
-            offset = file.tell()
-            remaining = stream.committed_offset - offset
-            line = file.readline(min(remaining, MAX_LINE))
-            if not line or (not line.endswith(b"\n") and stream.final_blob_id is None):
-                break
-            text = line.decode("utf-8", errors="replace")
-            samples = []
-            if "SCF ITERATIONS" in text or SCF_HEADER.match(text):
-                stage = "scf"
-                in_scf_table = True
-            if SCF_END.search(text):
-                in_scf_table = False
-            if in_scf_table and (row := SCF_ROW.match(text)):
-                iteration = int(row.group(1))
-                samples = [("scf_energy", iteration, float(row.group(2))), ("scf_delta_energy", iteration, float(row.group(3)))]
-            if energy := FINAL_ENERGY.search(text):
-                samples.append(("final_energy", None, float(energy.group(1))))
-            if offset >= stream.parser_offset:
-                for ordinal, (kind, iteration, value) in enumerate(samples):
-                    if math.isfinite(value):
-                        db.add(MetricSample(attempt_id=stream.attempt_id, channel=stream.channel, source_offset=offset,
-                                            sample_ordinal=ordinal, kind=kind, stage=stage,
-                                            iteration=iteration, value=value, unit="Eh"))
-                stream.parser_offset = file.tell()
+@dataclass(frozen=True)
+class Sample:
+    kind: str
+    stage: str
+    value: float
+    unit: str | None
+    iteration: int | None
+    point: int | None
+
+
+class OrcaParser:
+    def __init__(self):
+        self.version: str | None = None
+        self.stage = 'unknown'
+        self.iteration: int | None = None
+        self.point: int | None = None
+        self.total_points: int | None = None
+        self.completed_points = 0
+        self.scan_completed_point: int | None = None
+        self.scf_table = False
+        self.scf_count = 0
+        self.context = 'unknown'
+
+    def feed(self, line: str) -> list[Sample]:
+        text = line.upper()
+        if found := VERSION.search(text):
+            self.version = found.group(1)
+        if self.version is not None and self.version.split('.')[:2] != ['6', '1']:
+            return []
+        samples = []
+
+        def emit(kind: str, raw, unit: str | None, iteration=None):
+            value = float(str(raw).replace('D', 'E').replace('d', 'e'))
+            if math.isfinite(value):
+                samples.append(Sample(kind, self.stage, value, unit, self.iteration if iteration is None else iteration, self.point))
+
+        if found := SCAN_POINT.search(text):
+            self.point = int(found.group(1))
+            self.context = 'scan'
+            self.stage = f'scan:{self.point}'
+            self.iteration = None
+            if found.group(2):
+                self.total_points = int(found.group(2))
+                emit('scan_total', self.total_points, 'points')
+        elif 'NEB ITERATIONS' in text:
+            self.context, self.stage = 'neb', 'neb'
+            self.iteration = None
+        elif 'TS OPTIMIZATION' in text:
+            self.context, self.stage = 'ts', 'ts'
+            self.iteration = None
+        elif found := OPT_CYCLE.search(text):
+            self.iteration = int(found.group(1))
+            if self.context == 'scan':
+                self.stage = f'scan:{self.point}/opt'
+            else:
+                self.context = 'ts' if self.context == 'ts' else 'opt'
+                self.stage = self.context
+        elif 'VIBRATIONAL FREQUENCIES' in text:
+            self.context, self.stage = 'frequency', 'frequency'
+            self.iteration = None
+        elif found := IRC_STEP.search(text):
+            self.context, self.stage = 'irc', 'irc'
+            self.iteration = int(found.group(1))
+        elif 'IRC PATH' in text:
+            self.context, self.stage = 'irc', 'irc'
+            self.iteration = None
+
+        if 'SCF ITERATIONS' in text or SCF_HEADER.match(text):
+            if not self.scf_table:
+                self.scf_count += 1
+            self.scf_table = True
+            self.stage = 'scf' if self.scf_count == 1 else f'scf:{self.scf_count}'
+        if self.scf_table and (row := SCF_ROW.match(text)):
+            iteration = int(row.group(1))
+            emit('scf_energy', row.group(2), 'Eh', iteration)
+            emit('scf_delta_energy', row.group(3), 'Eh', iteration)
+            if row.group(4) is not None:
+                emit('scf_rms_density', row.group(4), None, iteration)
+                emit('scf_max_density', row.group(5), None, iteration)
+        if SCF_END.search(text):
+            self.scf_table = False
+            if self.context != 'unknown':
+                self.stage = f'scan:{self.point}/opt' if self.context == 'scan' else self.context
+        if self.context == 'neb':
+            if found := NEB_ITERATION.match(text):
+                self.iteration = int(found.group(1))
+            if found := NEB_VALUE.match(text):
+                key = {'MAX FORCE': 'neb_force', 'RMS FORCE': 'neb_rms_force', 'BARRIER': 'neb_barrier'}[found.group(1)]
+                emit(key, found.group(2), found.group(3) or ('Eh/bohr' if 'FORCE' in found.group(1) else None))
+        if found := FINAL_ENERGY.search(text):
+            kind = {'opt': 'opt_energy', 'ts': 'opt_energy', 'scan': 'scan_energy', 'irc': 'irc_energy'}.get(self.context, 'final_energy')
+            emit(kind, found.group(1), 'Eh')
+            if kind != 'final_energy':
+                emit('final_energy', found.group(1), 'Eh')
+        if self.context in {'opt', 'ts', 'scan'} and (found := OPT_CRITERION.match(text)):
+            criterion = found.group(1).lower().replace(' ', '_')
+            unit = 'Eh' if criterion == 'energy_change' else 'Eh/bohr' if 'gradient' in criterion else 'bohr'
+            emit('opt_' + criterion, found.group(2), unit)
+            emit('opt_' + criterion + '_tolerance', found.group(3), unit)
+        if self.context == 'scan':
+            if found := SCAN_COORDINATE.match(text):
+                emit('scan_coordinate', found.group(1), None)
+            if 'THE OPTIMIZATION HAS CONVERGED' in text and self.point != self.scan_completed_point:
+                self.completed_points += 1
+                self.scan_completed_point = self.point
+                emit('scan_completed', self.completed_points, 'points')
+        if self.context == 'frequency' and (found := FREQUENCY.match(text)):
+            index = int(text.split(':', 1)[0].strip())
+            emit('frequency', found.group(1), 'cm⁻¹', index)
+        return samples

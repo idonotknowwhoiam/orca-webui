@@ -47,7 +47,7 @@ async function logout() {
       </header>
       <main class="content">
         <div v-if="error" role="alert" class="error-message">{{ error }}</div>
-        <RouterView />
+        <RouterView :key="router.currentRoute.value.path" />
       </main>
     </div>
   </div>
