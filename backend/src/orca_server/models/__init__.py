@@ -6,3 +6,4 @@ class Base(DeclarativeBase):
 
 
 from orca_server.models import identity  # noqa: E402,F401
+from orca_server.models import jobs, attempts, storage, monitoring  # noqa: E402,F401
