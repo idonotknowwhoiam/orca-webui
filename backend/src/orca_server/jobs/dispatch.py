@@ -102,6 +102,9 @@ def poll(db: Session, computer_id: UUID, data, heartbeat: int):
             return None, reconcile_problem(computer, "unknown_receipt")
         if receipt.acknowledged_at is None:
             receipt.acknowledged_at = utcnow()
+        if db.get(Job, receipt.job_uuid) is None:
+            from orca_server.jobs.history import compact_receipt
+            compact_receipt(receipt)
     active = reservation(db, computer.id)
     if data.local_attempt_id:
         local = db.get(Attempt, data.local_attempt_id)

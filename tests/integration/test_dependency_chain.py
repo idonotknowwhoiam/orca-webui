@@ -65,3 +65,14 @@ def test_neb_frequency_irc_chain_on_two_agents():
             downloaded = client.get(f"/attempts/{current['latest_attempt_id']}/files/{alias['id']}")
             downloaded.raise_for_status()
             assert sha256(downloaded.content).hexdigest() == source['sha256']
+
+        if os.environ.get('ORCA_TEST_DELETE_CHAIN') == '1':
+            deleted = client.request('DELETE', f"/jobs/{final[0]['id']}", json={'revision': final[0]['revision'], 'confirm': True})
+            assert deleted.status_code == 204, deleted.text
+            prepared = client.get(f"/attempts/{final[1]['latest_attempt_id']}/files").json()['prepared_input_entries']
+            alias = next(entry for entry in prepared if entry['relative_path'] == 'predecessor.xyz')
+            assert alias['provenance']['source_job_uuid'] == final[0]['id']
+            assert client.get(f"/jobs/{final[1]['id']}").json()['dependencies'][0]['source_job_id'] is None
+            raw = client.get(f"/attempts/{final[1]['latest_attempt_id']}/files/{alias['id']}")
+            raw.raise_for_status()
+            assert sha256(raw.content).hexdigest() == alias['sha256']

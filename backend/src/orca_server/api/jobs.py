@@ -1,7 +1,7 @@
 from typing import Literal
 from uuid import UUID
 
-from fastapi import APIRouter, Depends, Query, Request
+from fastapi import APIRouter, Depends, Query, Request, Response
 from pydantic import BaseModel, Field, model_validator
 from sqlalchemy import select
 
@@ -155,3 +155,36 @@ def update_dependencies(job_id: UUID, data: DependencySet, request: Request, use
         replace_dependencies(db, job, user, data.revision, data.items)
         db.flush()
         return job_info(db, job)
+
+
+class ArchiveJob(Revision):
+    archived: bool
+
+
+class DeleteJob(Revision):
+    confirm: Literal[True]
+
+
+@router.post("/jobs/{job_id}/archive")
+def archive_job(job_id: UUID, data: ArchiveJob, request: Request, user: User = Depends(browser_user)):
+    from orca_server.jobs.history import archive
+
+    with request.app.state.sessions.begin() as db:
+        queue_lock(db)
+        job = get_job(db, job_id, lock=True)
+        archive(db, job, user, data.revision, data.archived)
+        return job_info(db, job)
+
+
+@router.delete("/jobs/{job_id}", status_code=204)
+def remove_job(job_id: UUID, data: DeleteJob, request: Request, user: User = Depends(browser_user)):
+    from orca_server.jobs.history import delete_job
+    from orca_server.files.cleanup import cleanup_abandoned, collect_garbage
+
+    with request.app.state.sessions.begin() as db:
+        queue_lock(db)
+        delete_job(db, get_job(db, job_id, lock=True), user, data.revision)
+    files = Storage(request.app.state.settings.server.file_root)
+    collect_garbage(request.app.state.sessions, files)
+    cleanup_abandoned(request.app.state.sessions, files)
+    return Response(status_code=204)

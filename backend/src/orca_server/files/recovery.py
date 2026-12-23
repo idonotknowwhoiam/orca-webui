@@ -23,6 +23,8 @@ def reconcile_storage(sessions, storage: Storage) -> int:
                 transfer = db.get(FileTransfer, transfer_id, with_for_update=True)
                 if transfer is None or transfer.blob_id is not None:
                     continue
+                if transfer.state == 'complete' and transfer.published_revision is not None:
+                    continue
                 if transfer.state == 'abandoned':
                     if db.get(FileBlob, transfer.id) is None:
                         storage.abandon(transfer.id)

@@ -9,12 +9,13 @@ from fastapi.responses import FileResponse
 from fastapi.staticfiles import StaticFiles
 from sqlalchemy.exc import SQLAlchemyError
 
-from orca_server.api import health, session, projects, jobs, input, agent, computers, attempts, queues
+from orca_server.api import health, session, projects, jobs, input, agent, computers, attempts, queues, dashboard
 from orca_server.api.errors import error_response, register_errors
 from orca_server.auth.identity import sync_identities
 from orca_server.config import ConfigError, Settings, load_settings
 from orca_server.db import create_db_engine, session_factory
 from orca_server.files.recovery import reconcile_storage
+from orca_server.files.cleanup import collect_garbage, cleanup_abandoned
 from orca_server.files.storage import Storage
 from orca_server.monitoring.ingest import recover_progress
 
@@ -35,6 +36,8 @@ def create_app(settings: Settings | None = None, static_root: Path | None = None
             app.state.storage_recovery_failures = reconcile_storage(app.state.sessions, storage)
             if not app.state.storage_recovery_failures:
                 recover_progress(app.state.sessions, storage)
+                collect_garbage(app.state.sessions, storage)
+                cleanup_abandoned(app.state.sessions, storage)
         except (ConfigError, SQLAlchemyError, OSError):
             logger.error("Server initialization failed; check configuration and database migration")
             if hasattr(app.state, "engine"):
@@ -51,6 +54,8 @@ def create_app(settings: Settings | None = None, static_root: Path | None = None
                         continue
                     try:
                         await asyncio.to_thread(recover_progress, app.state.sessions, storage)
+                        await asyncio.to_thread(collect_garbage, app.state.sessions, storage)
+                        await asyncio.to_thread(cleanup_abandoned, app.state.sessions, storage)
                     except (SQLAlchemyError, OSError):
                         logger.warning("Deferred progress recovery failed")
 
@@ -72,6 +77,7 @@ def create_app(settings: Settings | None = None, static_root: Path | None = None
     app.include_router(agent.router, prefix="/api/v1")
     app.include_router(computers.router, prefix="/api/v1")
     app.include_router(queues.router, prefix="/api/v1")
+    app.include_router(dashboard.router, prefix="/api/v1")
     app.include_router(attempts.router, prefix="/api/v1")
     root = (static_root or Path(os.environ.get("ORCA_STATIC_ROOT", "frontend/dist"))).resolve()
     if (root / "assets").is_dir():

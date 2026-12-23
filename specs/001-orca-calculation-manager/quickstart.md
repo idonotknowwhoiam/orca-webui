@@ -180,3 +180,7 @@ docker compose -p orca-restore --env-file deploy/restore-test.env up -d --build
 ### US6 — мониторинг и проверки
 
 24.12.2026: 65 backend-тестов (после дополнительной проверки SCAN — 66), 5 Vitest-тестов и production build пройдены; `us6_monitoring.spec.ts` прошёл на Linux-агенте с синтетическим FREQ. Все шесть fixture-групп проверены с численными эталонами, нормальный выход при несходимости Opt и неопределённой применимости блокирует успех, известный Opt при неизвестной версии сохраняет required not_run. Частичная строка, сброс process-local контекста, byte/page cursors и отсутствие дублирования проверены PostgreSQL API-тестом. Реальный сохранённый лог ORCA 6.1.1 из ранее проверенного SCF smoke повторно разобран новым парсером: 10 samples, окончательная энергия -1.116759307204 Eh, checks technical/error_markers/scf pass. Остальные fixture-группы синтетические, реальный многотипный прогон остаётся в T101.
+
+### US7 — обзор, история и удаление
+
+24.12.2026: 69 backend-тестов PostgreSQL, 5 Vitest-тестов, production build и `us7_history.spec.ts` прошли. Контрактные проверки Dashboard и пагинации, архив/возврат/подтверждённое удаление двумя пользователями, блокировка по зависимым Job, независимая полная receipt до cleanup acknowledgement и compacted 410 после него, удаление только неприкреплённых blobs и повторная очистка deleting marker после рестарта. `test_dependency_chain.py` повторно прошёл с удалением исходного NEB-TS Job — FREQ сохранил подготовленный alias с исходным SHA-256 и UUID попытки, nullable source_job_id корректно обнулён.

@@ -1,7 +1,7 @@
 import { createRouter, createWebHistory } from 'vue-router'
 import { getSession, session } from '../api/client'
 import Login from '../pages/Login.vue'
-import Section from '../pages/Section.vue'
+import Dashboard from '../pages/Dashboard.vue'
 import Projects from '../pages/Projects.vue'
 import Jobs from '../pages/Jobs.vue'
 import Computers from '../pages/Computers.vue'
@@ -12,7 +12,7 @@ export const router = createRouter({
   routes: [
     { path: '/login', name: 'login', component: Login },
     { path: '/', redirect: '/dashboard' },
-    { path: '/dashboard', name: 'dashboard', component: Section, props: { title: 'Обзор' } },
+    { path: '/dashboard', name: 'dashboard', component: Dashboard },
     { path: '/projects', name: 'projects', component: Projects },
     { path: '/jobs', name: 'jobs', component: Jobs },
     { path: '/jobs/queue', name: 'queue', component: Queue },

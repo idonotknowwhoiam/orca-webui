@@ -59,6 +59,8 @@ def begin_transfer(
 def append_chunk(storage: Storage, transfer: FileTransfer, offset: int, data: bytes, digest: str) -> int:
     if transfer.state == "abandoned":
         raise ApiError(409, "transfer_abandoned", "Transfer was abandoned")
+    if transfer.state == "complete" and transfer.blob_id is None:
+        raise ApiError(409, "transfer_complete", "Transfer has already been published")
     if offset + len(data) > transfer.total_bytes:
         raise integrity_error("Chunk exceeds file size", transfer.committed_offset)
     transfer.committed_offset = storage.append(transfer.id, transfer.committed_offset, offset, data, digest)

@@ -3,8 +3,10 @@ from collections import OrderedDict
 from copy import copy
 from threading import Lock
 
+from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 
+from orca_server.models.attempts import Attempt
 from orca_server.models.monitoring import MetricSample
 from orca_server.models.storage import LogStream
 from orca_server.monitoring.parser import MAX_LINE, OrcaParser
@@ -74,3 +76,12 @@ def recover_progress(sessions, storage):
                 object_id = log_object_id(attempt_id, 'stdout')
                 path = storage.blob_path(object_id) if stream.final_blob_id or storage.blob_path(object_id).exists() else storage.part_path(object_id)
                 parse_progress(db, stream, path)
+
+
+def final_metrics(db, attempt: Attempt):
+    if attempt.finalized_at is None:
+        return []
+    latest_ids = select(func.max(MetricSample.id)).where(MetricSample.attempt_id == attempt.id,
+                      MetricSample.kind.in_(["final_energy", "neb_barrier", "scan_completed", "opt_rms_gradient", "opt_max_gradient"])).group_by(MetricSample.kind)
+    rows = db.scalars(select(MetricSample).where(MetricSample.id.in_(latest_ids)).order_by(MetricSample.kind))
+    return [{"kind": row.kind, "value": row.value, "unit": row.unit, "stage": row.stage} for row in rows]

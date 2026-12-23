@@ -19,7 +19,7 @@ from orca_server.models.identity import User
 from orca_server.models.jobs import ManifestEntry, Job
 from orca_server.models.monitoring import MetricSample, ResultCheck
 from orca_server.models.storage import FileBlob
-from orca_server.monitoring.ingest import parse_progress
+from orca_server.monitoring.ingest import parse_progress, final_metrics
 from orca_server.monitoring.checks import classify_input
 
 router = APIRouter(tags=["attempts"])
@@ -53,14 +53,6 @@ def current_checks(db, attempt: Attempt, files):
     return [{"key": key, "required": True, "status": "not_run", "evidence": {"message": "Awaiting complete result inventory and log"},
              "checked_at": None} for key in sorted(required)]
 
-
-def final_metrics(db, attempt: Attempt):
-    if attempt.finalized_at is None:
-        return []
-    rows = db.scalars(select(MetricSample).where(MetricSample.attempt_id == attempt.id,
-                      MetricSample.kind.in_(["final_energy", "neb_barrier", "scan_completed", "opt_rms_gradient", "opt_max_gradient"]))
-                      .distinct(MetricSample.kind).order_by(MetricSample.kind, MetricSample.id.desc()))
-    return [{"kind": row.kind, "value": row.value, "unit": row.unit, "stage": row.stage} for row in rows]
 
 
 def scoped_entry(db, attempt: Attempt, entry_id: UUID):

@@ -106,11 +106,13 @@ def project_info(db: Session, project: Project) -> dict:
 
 def job_info(db: Session, job: Job) -> dict:
     from orca_server.jobs.attempts import summary
+    from orca_server.monitoring.ingest import final_metrics
     from orca_server.jobs.dependencies import dependencies, dependency_info, readiness
 
     project = get_project(db, job.project_id)
     attempts = db.scalars(select(Attempt).where(Attempt.job_id == job.id).order_by(Attempt.number)).all()
     author = db.get(User, job.author_id)
+    latest = attempts[-1] if attempts else None
     return {
         "id": job.id, "title": job.title, "project_id": job.project_id,
         "project_name": project.name, "author": {"id": author.id, "username": author.username},
@@ -120,7 +122,10 @@ def job_info(db: Session, job: Job) -> dict:
         "latest_attempt_id": job.latest_attempt_id, "main_input_path": job.main_input_path,
         "draft_manifest_id": job.draft_manifest_id, "frozen_manifest_id": job.frozen_manifest_id,
         "prepared_manifest_id": job.prepared_manifest_id, "dependencies": [dependency_info(item) for item in dependencies(db, job.id)], "attempts": [summary(attempt) for attempt in attempts],
-        "stop_pending": bool(attempts and attempts[-1].stop_command_id and attempts[-1].finalized_at is None), "block_reason": readiness(db, job)[1] if job.state in ("waiting_dependency", "blocked") else None,
+        "final_metrics": final_metrics(db, latest) if latest else [],
+        "termination_reason": latest.termination_reason if latest else None,
+        "finalized_at": latest.finalized_at if latest else None,
+        "stop_pending": bool(latest and latest.stop_command_id and latest.finalized_at is None), "block_reason": readiness(db, job)[1] if job.state in ("waiting_dependency", "blocked") else None,
     }
 
 

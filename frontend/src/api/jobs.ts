@@ -20,11 +20,13 @@ export interface Attempt {
   started_at: string | null; finalized_at: string | null; technical_status: string | null
   resources: { nprocs: number | null; memory_budget_mib: number | null; maxcore_mib: number | null }
 }
+export interface FinalMetric { kind: string; value: number; unit: string | null; stage: string }
 export interface Job {
   id: string; title: string; project_id: string; project_name: string; state: string
   revision: number; computer_id: string | null; main_input_path: string | null; latest_attempt_id: string | null
   author: { id: string; username: string }; created_at: string; attempts: Attempt[]
   queue_position: number | null; stop_pending: boolean; archived_at: string | null; dependencies: Dependency[]; block_reason: BlockReason | null
+  final_metrics: FinalMetric[]; termination_reason: string | null; finalized_at: string | null
 }
 export const statusLabels: Record<string, string> = {
   draft: 'Черновик', queued: 'В очереди', waiting_dependency: 'Ожидание зависимостей', blocked: 'Заблокирован',
@@ -42,8 +44,19 @@ export function bytesLabel(bytes: number) {
 export function body(method: string, data: unknown): RequestInit {
   return { method, headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(data) }
 }
-export const projects = () => api<Page<Project>>('/projects')
-export const jobs = (parameters = new URLSearchParams()) => api<Page<Job>>('/jobs?' + parameters)
+export const projects = (parameters = new URLSearchParams()) => api<Page<Project>>('/projects?' + parameters)
+export async function allProjects(): Promise<Project[]> {
+  const rows: Project[] = []
+  let cursor: string | null = null
+  do {
+    const query = new URLSearchParams({ limit: '200' })
+    if (cursor) query.set('cursor', cursor)
+    const result = await projects(query)
+    rows.push(...result.items); cursor = result.next_cursor
+  } while (cursor)
+  return rows
+}
+export const jobs = (parameters = new URLSearchParams(), signal?: AbortSignal) => api<Page<Job>>('/jobs?' + parameters, { signal })
 export const getJob = (id: string, signal?: AbortSignal) => api<Job>(`/jobs/${id}`, { signal })
 export const getInput = (id: string) => api<InputInfo>(`/jobs/${id}/input`)
 export const createProject = (name: string, description: string) => api<Project>('/projects', body('POST', { name, description }))
@@ -56,3 +69,6 @@ export const inputFileUrl = (id: string, entry: string) => `/api/v1/jobs/${id}/i
 export const retryJob = (job: Job) => api<Job>(`/jobs/${job.id}/retry`, body('POST', { revision: job.revision }))
 
 export const replaceDependencies = (id: string, revision: number, items: DependencyItem[]) => api<Job>(`/jobs/${id}/dependencies`, body('PUT', { revision, items }))
+
+export const archiveJob = (job: Job, archived: boolean) => api<Job>(`/jobs/${job.id}/archive`, body('POST', { revision: job.revision, archived }))
+export const deleteJob = (job: Job) => api<void>(`/jobs/${job.id}`, body('DELETE', { revision: job.revision, confirm: true }))

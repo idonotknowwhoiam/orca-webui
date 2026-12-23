@@ -2,8 +2,10 @@
 import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import Select from 'primevue/select'
-import { getJob, statusLabel, type Job } from '../api/jobs'
-import { errorMessage } from '../api/client'
+import Button from 'primevue/button'
+import Dialog from 'primevue/dialog'
+import { archiveJob, deleteJob, getJob, statusLabel, type Job } from '../api/jobs'
+import { ApiError, errorMessage } from '../api/client'
 import { computers, type Computer } from '../api/computers'
 import InputEditor from '../components/InputEditor.vue'
 import AttemptSummary from '../components/AttemptSummary.vue'
@@ -15,6 +17,8 @@ import { useAttemptPolling } from '../composables/useAttemptPolling'
 const route = useRoute(), router = useRouter()
 const job = ref<Job | null>(null), error = ref('')
 const node = ref<Computer | null>(null)
+const terminal = computed(() => job.value !== null && ['succeeded', 'failed', 'interrupted', 'cancelled'].includes(job.value.state))
+const confirmDelete = ref(false), historyBusy = ref(false), historyError = ref(''), blockers = ref<string[]>([])
 const nodeError = ref('')
 let controller: AbortController | undefined
 const selectedAttempt = ref<string | null>(typeof route.query.attempt === 'string' ? route.query.attempt : null)
@@ -41,6 +45,25 @@ async function poll() {
   await refresh()
   if (!stopped) timer = setTimeout(poll, 5000)
 }
+async function archive() {
+  if (!job.value) return
+  historyBusy.value = true; historyError.value = ''
+  try { job.value = await archiveJob(job.value, !job.value.archived_at) }
+  catch (cause) { historyError.value = errorMessage(cause); await refresh() }
+  finally { historyBusy.value = false }
+}
+async function remove() {
+  if (!job.value) return
+  historyBusy.value = true; historyError.value = ''; blockers.value = []
+  try { await deleteJob(job.value); confirmDelete.value = false; await router.push('/jobs') }
+  catch (cause) {
+    if (cause instanceof ApiError && Array.isArray(cause.body.details?.blocking_job_ids)) {
+      blockers.value = cause.body.details.blocking_job_ids as string[]
+      historyError.value = 'Удаление заблокировано зависимыми расчётами.'
+    } else historyError.value = errorMessage(cause)
+    await refresh()
+  } finally { historyBusy.value = false }
+}
 function selectAttempt() { void router.replace({ query: { ...route.query, attempt: selectedAttempt.value || undefined } }) }
 watch(() => route.query.attempt, value => { selectedAttempt.value = typeof value === 'string' ? value : null })
 onMounted(poll)
@@ -53,8 +76,19 @@ onBeforeUnmount(() => { stopped = true; controller?.abort(); if (timer) clearTim
     <RouterLink class="table-link" to="/jobs">← Расчёты</RouterLink>
     <header class="page-header page-heading detail-heading">
       <div><p class="muted">{{ job.project_name }}</p><h1>{{ job.title }}</h1></div>
-      <span class="status" :data-state="job.state">{{ statusLabel(job.state) }}</span>
+      <div class="button-group"><span class="status" :data-state="job.state">{{ statusLabel(job.state) }}</span>
+        <Button v-if="terminal" :label="job.archived_at ? 'Вернуть из архива' : 'Архивировать'" severity="secondary" :disabled="historyBusy" @click="archive" />
+        <Button v-if="terminal" label="Удалить расчёт" severity="danger" outlined :disabled="historyBusy" @click="confirmDelete = true; historyError = ''; blockers = []" />
+      </div>
     </header>
+    <p v-if="job.archived_at" class="muted">В архиве</p>
+    <Dialog v-model:visible="confirmDelete" modal header="Удалить расчёт окончательно?" :style="{ width: 'min(92vw, 480px)' }">
+      <p>Расчёт «{{ job.title }}», история и файлы будут удалены. Подготовленные файлы других расчётов сохранятся.</p>
+      <p v-if="historyError" role="alert" class="error-message">{{ historyError }}</p>
+      <ul v-if="blockers.length"><li v-for="id in blockers" :key="id"><RouterLink class="table-link" :to="`/jobs/${id}`">{{ id }}</RouterLink></li></ul>
+      <template #footer><Button label="Отмена" severity="secondary" :disabled="historyBusy" @click="confirmDelete = false" /><Button label="Удалить окончательно" severity="danger" :loading="historyBusy" @click="remove" /></template>
+    </Dialog>
+    <div v-if="historyError && !confirmDelete" role="alert" class="error-message">{{ historyError }}</div>
     <p v-if="node" class="muted">{{ node.name }} · {{ node.online ? 'В сети' : 'Нет связи' }} · Последняя связь {{ node.last_seen_at ? new Date(node.last_seen_at).toLocaleString() : '—' }}</p>
     <div v-if="nodeError" role="status" class="error-message">Сведения о компьютере могут быть устаревшими. {{ nodeError }}</div>
     <div v-if="job.attempts.length" class="attempt-selector">

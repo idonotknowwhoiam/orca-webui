@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { onMounted, ref } from 'vue'
+import { onMounted, onBeforeUnmount, ref, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import Button from 'primevue/button'
 import DataTable from 'primevue/datatable'
@@ -7,7 +7,7 @@ import Column from 'primevue/column'
 import Dialog from 'primevue/dialog'
 import Select from 'primevue/select'
 import InputText from 'primevue/inputtext'
-import { createJob, jobs, projects, statusLabel, type Job, type Project } from '../api/jobs'
+import { allProjects, computers, createJob, jobs, statusLabel, statusLabels, type Computer, type Job, type Project } from '../api/jobs'
 import { errorMessage } from '../api/client'
 
 const route = useRoute()
@@ -21,18 +21,39 @@ const title = ref('')
 const selectedProject = ref<string | null>(project.value)
 const error = ref('')
 const busy = ref(false)
-const view = ref('all')
+const view = ref(typeof route.query.view === 'string' ? route.query.view : 'all')
+const state = ref<string | null>(typeof route.query.state === 'string' ? route.query.state : null)
+const computer = ref<string | null>(typeof route.query.computer === 'string' ? route.query.computer : null)
+const nodes = ref<Computer[]>([])
+const cursor = ref<string | null>(null), nextCursor = ref<string | null>(null)
+const previous = ref<(string | null)[]>([])
+const stateOptions = Object.entries(statusLabels).map(([value, label]) => ({ value, label }))
+let timer: ReturnType<typeof setTimeout> | undefined
+let controller: AbortController | undefined
+let stopped = false
 const views = [{ label: 'Все', value: 'all' }, { label: 'Очередь', value: 'queue' }, { label: 'Активные', value: 'active' },
   { label: 'Завершённые', value: 'completed' }, { label: 'Архив', value: 'archived' }]
 
 async function refresh() {
+  controller?.abort()
+  const current = new AbortController()
+  controller = current
   try {
-    const query = new URLSearchParams({ view: view.value })
+    const query = new URLSearchParams({ view: view.value, limit: '25' })
     if (project.value) query.set('project_id', project.value)
     if (search.value) query.set('search', search.value)
-    rows.value = (await jobs(query)).items
-  } catch (cause) { error.value = errorMessage(cause) }
+    if (state.value) query.set('state', state.value)
+    if (computer.value) query.set('computer_id', computer.value)
+    if (cursor.value) query.set('cursor', cursor.value)
+    const result = await jobs(query, current.signal)
+    if (current.signal.aborted) return
+    rows.value = result.items; nextCursor.value = result.next_cursor; error.value = ''
+  } catch (cause) { if (!current.signal.aborted) error.value = errorMessage(cause) }
 }
+function resetPage() { cursor.value = null; previous.value = []; void refresh() }
+function nextPage() { if (nextCursor.value) { previous.value.push(cursor.value); cursor.value = nextCursor.value; void refresh() } }
+function prevPage() { if (previous.value.length) { cursor.value = previous.value.pop() ?? null; void refresh() } }
+async function poll() { await refresh(); if (!stopped) timer = setTimeout(poll, 5000) }
 async function save() {
   if (!selectedProject.value) return
   busy.value = true
@@ -43,11 +64,19 @@ async function save() {
   } catch (cause) { error.value = errorMessage(cause) }
   finally { busy.value = false }
 }
-onMounted(async () => {
-  try { projectRows.value = (await projects()).items }
-  catch (cause) { error.value = errorMessage(cause) }
-  await refresh()
+watch(() => route.query, query => {
+  project.value = typeof query.project === 'string' ? query.project : null
+  view.value = typeof query.view === 'string' ? query.view : 'all'
+  state.value = typeof query.state === 'string' ? query.state : null
+  computer.value = typeof query.computer === 'string' ? query.computer : null
+  resetPage()
 })
+onMounted(async () => {
+  try { [projectRows.value, nodes.value] = await Promise.all([allProjects(), computers()]) }
+  catch (cause) { error.value = errorMessage(cause) }
+  await poll()
+})
+onBeforeUnmount(() => { stopped = true; controller?.abort(); clearTimeout(timer) })
 </script>
 
 <template>
@@ -59,9 +88,11 @@ onMounted(async () => {
   <div v-if="error" role="alert" class="error-message">{{ error }}</div>
   <div class="panel">
     <div class="filter-bar">
-      <Select v-model="project" :options="projectRows" option-label="name" option-value="id" placeholder="Все проекты" show-clear @change="refresh" />
-      <Select v-model="view" :options="views" option-label="label" option-value="value" @change="refresh" />
-      <form class="search-form" @submit.prevent="refresh"><InputText v-model="search" placeholder="Поиск по названию" aria-label="Поиск" /><Button type="submit" label="Найти" severity="secondary" /></form>
+      <Select v-model="project" :options="projectRows" option-label="name" option-value="id" placeholder="Все проекты" show-clear @change="resetPage" />
+      <Select v-model="view" :options="views" option-label="label" option-value="value" @change="resetPage" />
+      <Select v-model="state" :options="stateOptions" option-label="label" option-value="value" placeholder="Все состояния" show-clear @change="resetPage" />
+      <Select v-model="computer" :options="nodes" option-label="name" option-value="id" placeholder="Все компьютеры" show-clear @change="resetPage" />
+      <form class="search-form" @submit.prevent="resetPage"><InputText v-model="search" placeholder="Поиск по названию" aria-label="Поиск" /><Button type="submit" label="Найти" severity="secondary" /></form>
     </div>
     <DataTable :value="rows" data-key="id" row-hover>
       <template #empty>Расчёты не найдены.</template>
@@ -70,7 +101,10 @@ onMounted(async () => {
       <Column header="Состояние"><template #body="{ data }"><span class="status" :data-state="data.state">{{ statusLabel(data.state) }}</span></template></Column>
       <Column header="Автор"><template #body="{ data }">{{ data.author.username }}</template></Column>
       <Column header="Создан"><template #body="{ data }">{{ new Date(data.created_at).toLocaleString() }}</template></Column>
+      <Column header="Компьютер"><template #body="{ data }"><RouterLink v-if="data.computer_id" class="table-link" :to="`/jobs/queue?computer=${data.computer_id}`">{{ nodes.find(node => node.id === data.computer_id)?.name ?? 'Очередь' }}</RouterLink></template></Column>
+      <Column header="Результат"><template #body="{ data }">{{ data.final_metrics?.find((metric: {kind: string}) => metric.kind === 'final_energy')?.value ?? '—' }}<p v-if="data.block_reason" class="muted">{{ data.block_reason.message }}</p></template></Column>
     </DataTable>
+    <div class="page-heading" style="margin-top: 14px"><Button label="Назад" severity="secondary" :disabled="!previous.length" @click="prevPage" /><span class="muted">Страница {{ previous.length + 1 }}</span><Button label="Далее" severity="secondary" :disabled="!nextCursor" @click="nextPage" /></div>
   </div>
   <Dialog v-model:visible="creating" header="Новый расчёт" modal :style="{ width: 'min(92vw, 440px)' }">
     <form class="field-form" @submit.prevent="save">

@@ -179,7 +179,7 @@ onBeforeUnmount(() => editor?.destroy())
     <div v-if="info.prepared_entries?.some(entry => entry.provenance)" class="panel">
       <h2>Файлы зависимостей</h2>
       <div v-for="entry in info.prepared_entries.filter(entry => entry.provenance)" :key="entry.id" class="file-row">
-        <strong>{{ entry.relative_path }}</strong><RouterLink class="table-link" :to="`/jobs/${entry.provenance!.source_job_uuid}?attempt=${entry.provenance!.source_attempt_uuid}`">{{ entry.provenance!.source_path }}</RouterLink><a class="table-link" :href="inputFileUrl(job.id, entry.id)" download>Скачать</a>
+        <strong>{{ entry.relative_path }}</strong><span class="muted">{{ entry.provenance!.source_path }} · {{ entry.provenance!.source_attempt_uuid }}</span><a class="table-link" :href="inputFileUrl(job.id, entry.id)" download>Скачать</a>
       </div>
     </div>
     <div class="editor-layout">
