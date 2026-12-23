@@ -1,0 +1,11 @@
+[Unit]
+Description=Verified ORCA WebUI database and file snapshot
+After=docker.service
+Requires=docker.service
+
+[Service]
+Type=oneshot
+WorkingDirectory=/opt/orca-webui
+EnvironmentFile=/etc/orca-webui/backup.env
+ExecStart=/opt/orca-webui/deploy/backup/backup.sh
+UMask=0077
