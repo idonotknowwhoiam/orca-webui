@@ -20,6 +20,7 @@ def computer_info(db, computer: Computer, heartbeat: int) -> dict:
         "cpu_pct", "ram_used_bytes", "ram_total_bytes", "disk_free_bytes", "disk_total_bytes",
         "queue_paused", "queue_revision", "reconciliation_required", "reconciliation_reason", "health_message", "observed_at",
     )}
+    info["queue_link"] = f"/jobs/queue?computer={computer.id}"
     info["online"] = computer.active and computer.last_seen_at is not None and computer.last_seen_at >= utcnow() - timedelta(seconds=heartbeat * 3)
     active = reservation(db, computer.id)
     if active is not None:

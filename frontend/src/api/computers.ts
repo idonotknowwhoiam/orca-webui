@@ -1,0 +1,14 @@
+import { api } from './client'
+
+export interface Computer {
+  id: string; name: string; active: boolean; online: boolean
+  last_seen_at: string | null; observed_at: string | null; orca_version: string | null
+  configured_cores: number | null; configured_memory_mib: number | null
+  cpu_pct: number | null; ram_used_bytes: number | null; ram_total_bytes: number | null
+  disk_free_bytes: number | null; disk_total_bytes: number | null
+  queue_paused: boolean; queue_revision: number; queue_link: string
+  reconciliation_required: boolean; reconciliation_reason: string | null; health_message: string | null
+  active_job: { id: string; title: string; state: string; attempt_id: string } | null
+}
+
+export const computers = (signal?: AbortSignal) => api<Computer[]>('/computers', { signal })

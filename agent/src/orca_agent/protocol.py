@@ -2,6 +2,7 @@
 
 from datetime import datetime, timezone
 from hashlib import sha256
+from importlib.metadata import version as package_version
 import json
 import logging
 import os
@@ -49,6 +50,31 @@ def detect_version(config: Config) -> str:
         raise ValueError("Could not determine ORCA version")
     return match.group(1)
 
+
+def poll_payload(config: Config, state: State, orca_version: str, *, ready: bool = True) -> dict:
+    if config.installation_id != state.installation_id:
+        raise ValueError("Agent installation differs from persistent journal")
+    row = state.active()
+    identity = state.identity()
+    ram = psutil.virtual_memory()
+    disk = psutil.disk_usage(config.data_root)
+    return {
+        "installation_id": str(config.installation_id), "agent_version": package_version("orca-agent"),
+        "orca_version": orca_version, "configured_cores": config.cores, "configured_memory_mib": config.memory_mib,
+        "cpu_pct": psutil.cpu_percent(), "ram_used_bytes": ram.used, "ram_total_bytes": ram.total,
+        "disk_free_bytes": disk.free, "disk_total_bytes": disk.total, "observed_at": now(), "boot_id": boot_id(),
+        "local_attempt_id": row["attempt_id"] if row else None, "local_state": row["state"] if row else None,
+        "ready_for_assignment": ready and row is None, "last_receipt_id": identity["last_receipt_id"],
+    }
+
+
+def reload_config(config_path: Path, initial: Config) -> Config:
+    current = load_config(config_path)
+    if (current.installation_id, current.data_root, current.server_url) != (
+        initial.installation_id, initial.data_root, initial.server_url
+    ):
+        raise ValueError("Agent identity or storage changed; inspect journal before restarting")
+    return current
 
 def persist_file(path: Path, data: bytes):
     temp = path.with_suffix(path.suffix + ".tmp")
@@ -230,7 +256,7 @@ def processing(config_path: Path, config: Config, stop: threading.Event):
     with State(config.data_root / "state.sqlite3", config.installation_id) as state:
         while not stop.is_set():
             try:
-                current = load_config(config_path)
+                current = reload_config(config_path, config)
                 row = state.active()
                 if row is None:
                     stop.wait(1)
@@ -283,21 +309,16 @@ def run(config_path: Path):
     thread.start()
     try:
         with State(config.data_root / "state.sqlite3", config.installation_id) as state:
-            version = detect_version(config)
+            current = config
+            executable = None
+            orca_version = None
             while True:
                 try:
-                    current = load_config(config_path)
-                    identity = state.identity()
-                    row = state.active()
-                    ram, disk = psutil.virtual_memory(), psutil.disk_usage(config.data_root)
-                    body = {
-                        "installation_id": str(config.installation_id), "agent_version": "0.1.0",
-                        "orca_version": version, "configured_cores": current.cores, "configured_memory_mib": current.memory_mib,
-                        "cpu_pct": psutil.cpu_percent(), "ram_used_bytes": ram.used, "ram_total_bytes": ram.total,
-                        "disk_free_bytes": disk.free, "disk_total_bytes": disk.total, "observed_at": now(), "boot_id": boot_id(),
-                        "local_attempt_id": row["attempt_id"] if row else None, "local_state": row["state"] if row else None,
-                        "ready_for_assignment": row is None, "last_receipt_id": identity["last_receipt_id"],
-                    }
+                    current = reload_config(config_path, config)
+                    if executable != current.orca_executable:
+                        orca_version = detect_version(current)
+                        executable = current.orca_executable
+                    body = poll_payload(current, state, orca_version)
                     with make_client(current) as client:
                         result = send(client, "POST", "/poll", body)
                     state.register(result["computer_id"])
@@ -313,7 +334,7 @@ def run(config_path: Path):
                                 control("stop", local["attempt_id"])
                 except (httpx.HTTPError, RuntimeError, OSError, ValueError, subprocess.SubprocessError) as exc:
                     logger.warning("Agent poll deferred (%s)", type(exc).__name__)
-                time.sleep(config.poll_seconds)
+                time.sleep(current.poll_seconds)
     finally:
         stop.set()
         thread.join(timeout=35)

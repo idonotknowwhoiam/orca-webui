@@ -5,11 +5,7 @@ export interface Page<T> {
   next_cursor: string | null
 }
 export interface Project { id: string; name: string; description: string | null; job_count: number }
-export interface Computer {
-  id: string; name: string; active: boolean; online: boolean
-  last_seen_at: string | null; orca_version: string | null
-  configured_cores: number | null; configured_memory_mib: number | null
-}
+export { computers, type Computer } from './computers'
 export interface FileEntry { id: string; relative_path: string; size_bytes: number; sha256: string; kind: string }
 export interface Transfer { transfer_id: string; client_transfer_id: string; relative_path: string; size_bytes: number
   sha256: string; committed_offset: number; state: string; published_revision: number | null }
@@ -42,7 +38,6 @@ export function body(method: string, data: unknown): RequestInit {
   return { method, headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(data) }
 }
 export const projects = () => api<Page<Project>>('/projects')
-export const computers = () => api<Computer[]>('/computers')
 export const jobs = (parameters = new URLSearchParams()) => api<Page<Job>>('/jobs?' + parameters)
 export const getJob = (id: string, signal?: AbortSignal) => api<Job>(`/jobs/${id}`, { signal })
 export const getInput = (id: string) => api<InputInfo>(`/jobs/${id}/input`)

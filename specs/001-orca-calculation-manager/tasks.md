@@ -132,15 +132,15 @@ description: "Задачи реализации MVP менеджера расч�
 
 > Подготовить сценарии до соответствующего поведения. Для fixture-сценариев сначала подготовить входы/эталоны, проверить ожидаемое падение и после реализации пройти те же тесты.
 
-- [ ] T048 [P] [US2] Написать contract/API тест двух разных User sessions, общих projects/jobs, неверного токена, identity/installation scope, телеметрии и отсутствия автоматического отвязания при активной попытке в `backend/tests/integration/test_shared_access_contract.py` (FR-002–006, SC-001–002, SC-015).
-- [ ] T049 [P] [US2] Написать agent CLI/config/telemetry тест и сценарий двух браузерных контекстов с двумя компьютерами в `agent/tests/test_registration.py`, `tests/e2e/us2_shared_access.spec.ts` (SC-001–002).
+- [X] T048 [P] [US2] Написать contract/API тест двух разных User sessions, общих projects/jobs, неверного токена, identity/installation scope, телеметрии и отсутствия автоматического отвязания при активной попытке в `backend/tests/integration/test_shared_access_contract.py` (FR-002–006, SC-001–002, SC-015).
+- [X] T049 [P] [US2] Написать agent CLI/config/telemetry тест и сценарий двух браузерных контекстов с двумя компьютерами в `agent/tests/test_registration.py`, `tests/e2e/us2_shared_access.spec.ts` (SC-001–002).
 
 ### Implementation for User Story 2
 
-- [ ] T050 [US2] Расширить registered computer poll payload и отображаемые метрики psutil CPU/RAM/disk, ORCA version, allocation, observed/last seen; локальные изменения ресурсов применяются будущим attempts с snapshot; health check/diagnostics безопасны в `agent/src/orca_agent/protocol.py`, `agent/src/orca_agent/config.py`, `agent/src/orca_agent/cli.py` (FR-004–006).
-- [ ] T051 [US2] Реализовать корректную telemetry persistence, online по last_seen отдельно от Job.state, rebind/disable security и active assignment summary, reconciliation_required/reason, все поля browser contract `/computers`/`{id}` в `backend/src/orca_server/auth/identity.py`, `backend/src/orca_server/api/agent.py`, `backend/src/orca_server/api/computers.py` (FR-003–006).
-- [ ] T052 [US2] Реализовать общий Computers list/card на PrimeVue с resource usage, status, last seen, reconciliation reason, active job и переходом в Job/очередь; polling 5s, stale feedback в `frontend/src/pages/Computers.vue`, `frontend/src/api/computers.ts`, `frontend/src/router/index.ts` (FR-006, FR-045).
-- [ ] T053 [US2] Проверить тесты `backend/tests/integration/test_shared_access_contract.py`, `agent/tests/test_registration.py`, `tests/e2e/us2_shared_access.spec.ts` на двух независимых Linux-агентах и двух users, включая невозможность чужого `/attempts` и отсутствия public inbound port (SC-001–002, SC-015).
+- [X] T050 [US2] Расширить registered computer poll payload и отображаемые метрики psutil CPU/RAM/disk, ORCA version, allocation, observed/last seen; локальные изменения ресурсов применяются будущим attempts с snapshot; health check/diagnostics безопасны в `agent/src/orca_agent/protocol.py`, `agent/src/orca_agent/config.py`, `agent/src/orca_agent/cli.py` (FR-004–006).
+- [X] T051 [US2] Реализовать корректную telemetry persistence, online по last_seen отдельно от Job.state, rebind/disable security и active assignment summary, reconciliation_required/reason, все поля browser contract `/computers`/`{id}` в `backend/src/orca_server/auth/identity.py`, `backend/src/orca_server/api/agent.py`, `backend/src/orca_server/api/computers.py` (FR-003–006).
+- [X] T052 [US2] Реализовать общий Computers list/card на PrimeVue с resource usage, status, last seen, reconciliation reason, active job и переходом в Job/очередь; polling 5s, stale feedback в `frontend/src/pages/Computers.vue`, `frontend/src/api/computers.ts`, `frontend/src/router/index.ts` (FR-006, FR-045).
+- [X] T053 [US2] Проверить тесты `backend/tests/integration/test_shared_access_contract.py`, `agent/tests/test_registration.py`, `tests/e2e/us2_shared_access.spec.ts` на двух независимых Linux-агентах и двух users, включая невозможность чужого `/attempts` и отсутствия public inbound port (SC-001–002, SC-015).
 
 **Checkpoint** — Два исследователя имеют одинаковые возможности, два individual registered компьютера независимо работают; identity/telemetry и scoping проверены. Сценарий проверяется на тестовых готовых данных без выполнения научной работы.
 
