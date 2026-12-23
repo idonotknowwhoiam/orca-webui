@@ -17,7 +17,7 @@ Cookie session_id (HttpOnly, Secure on HTTPS, SameSite=Lax, Path=/). Mutations u
 | POST /projects | {name, description?} | 201 project |
 | GET /projects/{id} | — | 200 project detail |
 | GET /dashboard | — | 200 {active_jobs, counts: {waiting, blocked, completed}, latest_results, computers} |
-| GET /computers | — | 200 [{id, name, active, online, last_seen_at, orca_version, configured_cores, configured_memory_mib, cpu_pct, ram_used_bytes, ram_total_bytes, disk_free_bytes, disk_total_bytes, queue_paused, queue_revision, active_job}] |
+| GET /computers | — | 200 [{id, name, active, online, last_seen_at, orca_version, configured_cores, configured_memory_mib, cpu_pct, ram_used_bytes, ram_total_bytes, disk_free_bytes, disk_total_bytes, queue_paused, queue_revision, reconciliation_required, reconciliation_reason?, active_job}] |
 | GET /computers/{id} | — | 200 computer detail with queue link |
 
 ## Jobs and input drafts
