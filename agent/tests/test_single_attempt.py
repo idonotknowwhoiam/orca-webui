@@ -95,3 +95,47 @@ def test_incomplete_inventory_retains_all_bytes(tmp_path, monkeypatch):
     assert sorted(p.name for p in work.iterdir()) == ["one", "three", "two"]
     monkeypatch.setattr(transfers, "hash_file", hash_file)
     assert len(transfers.inventory(root.name, root, "main.inp")["entries"]) == 5
+
+
+def test_cleanup_rejects_changed_file_and_accepts_verified_subset(tmp_path):
+    from orca_agent.state import digest
+    from orca_agent.transfers import cleanup, file_descriptors, inventory, InventoryError
+    import pytest
+
+    attempt = str(uuid4())
+    root = tmp_path / attempt
+    work, metadata = root / "work", root / "metadata"
+    work.mkdir(parents=True)
+    metadata.mkdir()
+    (work / "one").write_text("one")
+    (work / "two").write_text("two")
+    (metadata / "stdout.log").touch()
+    (metadata / "stderr.log").touch()
+    manifest = inventory(attempt, root, "main.inp")
+    receipt = {"attempt_id": attempt, "manifest_digest": manifest["manifest_digest"],
+               "files": file_descriptors(manifest), "receipt_id": str(uuid4())}
+    receipt["receipt_digest"] = digest(receipt)
+    (work / "two").write_text("changed")
+    with pytest.raises(InventoryError):
+        cleanup(attempt, root, "main.inp", manifest, receipt)
+    assert (work / "one").exists()
+    (work / "two").write_text("two")
+    (work / "one").unlink()  # Simulate an interrupted cleanup after receipt commit.
+    cleanup(attempt, root, "main.inp", manifest, receipt)
+    assert not root.exists()
+
+
+def test_enumeration_failure_blocks_inventory(tmp_path, monkeypatch):
+    from orca_agent import transfers
+    import pytest
+
+    root = tmp_path / str(uuid4())
+    work = root / "work"
+    work.mkdir(parents=True)
+    (work / "one").write_text("preserve")
+    def failure(_):
+        raise OSError("injected enumeration failure")
+    monkeypatch.setattr(transfers.os, "scandir", failure)
+    with pytest.raises(transfers.InventoryError):
+        transfers.inventory(root.name, root, "main.inp")
+    assert (work / "one").read_text() == "preserve"

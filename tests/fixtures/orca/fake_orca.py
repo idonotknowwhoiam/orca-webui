@@ -2,6 +2,8 @@
 """Deterministic test executable, controlled by ORCA_FAKE_* environment variables."""
 
 import os
+import json
+import re
 from pathlib import Path
 import signal
 import sys
@@ -18,15 +20,53 @@ def main() -> int:
     if not input_path.is_file():
         return 2
 
-    mode = os.environ.get("ORCA_FAKE_MODE", "success")
-    delay = float(os.environ.get("ORCA_FAKE_DELAY", "0"))
-    if mode not in {"success", "unconverged", "failure", "interrupt"}:
+    directives = {}
+    for line in input_path.read_text().splitlines():
+        if line.startswith("# ORCA_FAKE_") and "=" in line:
+            name, value = line[2:].split("=", 1)
+            directives[name] = value
+    mode = os.environ.get("ORCA_FAKE_MODE", directives.get("ORCA_FAKE_MODE", "success"))
+    delay = float(os.environ.get("ORCA_FAKE_DELAY", directives.get("ORCA_FAKE_DELAY", "0")))
+    if mode not in {"success", "unconverged", "failure", "interrupt", "isolation"}:
         raise ValueError("unknown test mode")
+    if mode == "isolation":
+        probes = {}
+        for path in ("/var/lib/orca-agent/state.sqlite3", "/etc/orca-agent/agent.toml", "/root", "/home"):
+            try:
+                metadata = Path(path)
+                if metadata.is_dir():
+                    list(metadata.iterdir())
+                else:
+                    with metadata.open("rb") as stream:
+                        stream.read(1)
+                probes[path] = False
+            except OSError:
+                probes[path] = True
+        try:
+            Path("/var/lib/orca-agent/attempts/tamper").write_text("tamper")
+            probes["protected_write"] = False
+        except OSError:
+            probes["protected_write"] = True
+        cgroup = Path("/proc/self/cgroup").read_text()
+        match = re.search(r"orca-attempt@([0-9a-f-]{36})\.service", cgroup)
+        if match:
+            marker = Path("/var/lib/orca-agent/attempts") / match.group(1) / "metadata/launch.json"
+            try:
+                with marker.open("r+b"):
+                    pass
+                probes["launch_marker_write"] = False
+            except OSError:
+                probes["launch_marker_write"] = True
+        else:
+            probes["launch_marker_write"] = False
+        input_path.with_suffix(".isolation.json").write_text(json.dumps(probes))
+        if not all(probes.values()):
+            return 3
     fixture = "unconverged.out" if mode == "unconverged" else "converged.out"
     lines = (Path(__file__).parent / "scf" / fixture).read_text().splitlines()
     print("fake ORCA diagnostic on stderr", file=sys.stderr, flush=True)
     input_path.with_suffix(".xyz").write_text("1\nsynthetic geometry\nH 0 0 0\n")
-    size = int(os.environ.get("ORCA_FAKE_BINARY_BYTES", "128"))
+    size = int(os.environ.get("ORCA_FAKE_BINARY_BYTES", directives.get("ORCA_FAKE_BINARY_BYTES", "128")))
     block = bytes(range(256)) * 4096
     with input_path.with_suffix(".gbw").open("wb") as file:
         while size > 0:

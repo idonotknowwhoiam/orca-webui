@@ -174,7 +174,7 @@ def execute(attempt_id: str):
         os.umask(0o077)
 
     executable = descriptor["orca_executable"]
-    environment = {"PATH": f"{Path(executable).parent}:/usr/bin:/bin", "HOME": "/work", "TMPDIR": "/tmp",
+    environment = {"PATH": f"{Path(executable).parent}:/usr/local/bin:/usr/bin:/bin", "HOME": "/work", "TMPDIR": "/tmp",
                    "LD_LIBRARY_PATH": str(Path(executable).parent), "LANG": "C"}
     # The root helper holds the log descriptors; the calculation sees only the write ends.
     with (meta / "stdout.log").open("ab", buffering=0) as stdout, (meta / "stderr.log").open("ab", buffering=0) as stderr:

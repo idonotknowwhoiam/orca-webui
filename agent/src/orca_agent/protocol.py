@@ -274,6 +274,9 @@ def run(config_path: Path):
     config = load_config(config_path)
     if config.data_root != Path("/var/lib/orca-agent"):
         raise ValueError("Installed systemd units require /var/lib/orca-agent")
+    # Initialize the schema and WAL before opening worker connections.
+    with State(config.data_root / "state.sqlite3", config.installation_id):
+        pass
     stop = threading.Event()
     thread = threading.Thread(target=processing, args=(config_path, config, stop), daemon=True)
     thread.start()
