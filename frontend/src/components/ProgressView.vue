@@ -4,7 +4,7 @@ import ProgressBar from 'primevue/progressbar'
 import type { Progress, Sample } from '../composables/useAttemptPolling'
 import { progressCharts } from '../composables/progressSeries'
 import ProgressChart from './ProgressChart.vue'
-const props = defineProps<{ progress: Progress | null; samples: Sample[] }>()
+const props = defineProps<{ progress: Progress | null; samples: Sample[]; truncated?: boolean }>()
 const charts = computed(() => progressCharts(props.samples))
 const percent = computed(() => props.progress?.total_points && props.progress.completed_points !== null
   ? Math.min(100, Math.round(100 * props.progress.completed_points / props.progress.total_points)) : null)
@@ -20,6 +20,7 @@ const percent = computed(() => props.progress?.total_points && props.progress.co
       <div v-if="progress?.last_update"><dt>Данные получены</dt><dd>{{ new Date(progress.last_update).toLocaleTimeString() }}</dd></div>
     </dl>
     <ProgressBar v-if="percent !== null" :value="percent" />
+    <p v-if="truncated" class="muted">Показаны последние 50 000 показателей.</p>
     <ProgressChart v-for="group in charts" :key="group.id" :group="group" />
   </section>
   <section v-if="progress?.checks.length" class="panel">

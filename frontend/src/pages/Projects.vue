@@ -33,9 +33,9 @@ async function save() {
   busy.value = true
   error.value = ''
   try {
-    await createProject(name.value, description.value)
+    const created = await createProject(name.value, description.value)
     creating.value = false
-    name.value = ''; description.value = ''; search.value = ''; cursor.value = null; previous.value = []
+    name.value = ''; description.value = ''; search.value = created.name; cursor.value = null; previous.value = []
     await refresh()
   } catch (cause) { error.value = errorMessage(cause) }
   finally { busy.value = false }

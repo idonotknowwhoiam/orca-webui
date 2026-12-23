@@ -23,7 +23,7 @@ const nodeError = ref('')
 let controller: AbortController | undefined
 const selectedAttempt = ref<string | null>(typeof route.query.attempt === 'string' ? route.query.attempt : null)
 const attemptId = computed(() => selectedAttempt.value ?? job.value?.latest_attempt_id ?? null)
-const { detail, files, progress, samples, stdout, stderr, error: pollError, lastUpdate } = useAttemptPolling(attemptId)
+const { detail, files, progress, samples, samplesTruncated, stdout, stderr, error: pollError, lastUpdate } = useAttemptPolling(attemptId)
 const tabs = [{ id: 'summary', label: 'Summary' }, { id: 'input', label: 'Input' }, { id: 'progress', label: 'Progress' },
   { id: 'output', label: 'Output' }, { id: 'files', label: 'Files' }]
 const tab = computed(() => typeof route.query.tab === 'string' ? route.query.tab : 'summary')
@@ -103,7 +103,7 @@ onBeforeUnmount(() => { stopped = true; controller?.abort(); if (timer) clearTim
     <AttemptSummary v-if="tab === 'summary'" :job="job" :attempt="detail" @changed="refresh" />
     <template v-else-if="tab !== 'input'">
       <div v-if="!attemptId" class="empty-state">Попытка ещё не назначена.</div>
-      <ProgressView v-else-if="tab === 'progress'" :progress="progress" :samples="samples" />
+      <ProgressView v-else-if="tab === 'progress'" :progress="progress" :samples="samples" :truncated="samplesTruncated" />
       <OutputView v-else-if="tab === 'output'" :stdout="stdout" :stderr="stderr" />
       <AttemptFiles v-else-if="tab === 'files'" :key="attemptId" :attempt-id="attemptId" :files="files" />
     </template>

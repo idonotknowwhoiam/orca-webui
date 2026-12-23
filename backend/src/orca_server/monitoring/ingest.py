@@ -31,6 +31,7 @@ def parse_progress(db: Session, stream: LogStream, path) -> OrcaParser:
         return parser
     # Replaying the committed prefix reconstructs stage context even after server restart.
     # Only lines beyond parser_offset publish samples, in the same transaction as the cursor.
+    pending_samples = 0
     with path.open('rb') as file:
         file.seek(start)
         while file.tell() < stream.committed_offset:
@@ -53,7 +54,11 @@ def parse_progress(db: Session, stream: LogStream, path) -> OrcaParser:
                     db.add(MetricSample(attempt_id=stream.attempt_id, channel=stream.channel, source_offset=offset,
                                         sample_ordinal=ordinal, kind=sample.kind, stage=sample.stage,
                                         iteration=sample.iteration, point=sample.point, value=sample.value, unit=sample.unit))
+                    pending_samples += 1
                 stream.parser_offset = file.tell()
+                if pending_samples >= 500:
+                    db.flush()
+                    pending_samples = 0
     with _context_lock:
         _contexts[key] = (stream.parser_offset, copy(parser))
         _contexts.move_to_end(key)

@@ -83,3 +83,29 @@ def test_deleting_blob_cannot_gain_reference_during_row_lock_race(migrated, api_
             second = pool.submit(create_reference)
             first.result(timeout=10)
             second.result(timeout=10)
+
+
+def test_disk_full_does_not_advance_durable_cursor(migrated, api_client, monkeypatch):
+    import errno
+    storage = Storage(migrated.server.file_root)
+    content = b'first-second-third'
+    with api_client(create_app(migrated)) as client:
+        headers = authenticated(client)
+        job = create_draft(client, headers)
+        transfer = begin(client, headers, job, 'data.bin', content)
+        assert chunk(client, headers, transfer, content[:5], 0).status_code == 200
+        normal_append = Storage.append
+        def disk_full(self, object_id, committed, offset, data, digest):
+            # Simulate a partial physical write before an ENOSPC error, before DB commit.
+            with self.part_path(object_id).open('ab') as file:
+                file.write(data[:3])
+            raise OSError(errno.ENOSPC, 'simulated disk full')
+        monkeypatch.setattr(Storage, 'append', disk_full)
+        assert chunk(client, headers, transfer, content[5:], 5).status_code == 503
+        assert client.get(transfer).json()['committed_offset'] == 5
+        assert storage.part_path(UUID(transfer.split('/')[-1])).read_bytes().startswith(content[:5])
+        monkeypatch.setattr(Storage, 'append', normal_append)
+        assert chunk(client, headers, transfer, content[5:], 5).status_code == 200
+        complete = client.post(transfer + '/complete', headers=headers, json={'revision': job['revision']})
+        assert complete.status_code == 200
+        assert storage.blob_path(UUID(transfer.split('/')[-1])).read_bytes() == content

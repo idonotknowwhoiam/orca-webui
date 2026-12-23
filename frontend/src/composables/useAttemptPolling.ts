@@ -17,6 +17,7 @@ export function useAttemptPolling(attemptId: Ref<string | null>) {
   const files = ref<AttemptFileInfo | null>(null)
   const progress = ref<Progress | null>(null)
   const samples = ref<Sample[]>([])
+  const samplesTruncated = ref(false)
   const stdout = ref(''), stderr = ref('')
   const error = ref('')
   const lastUpdate = ref<Date | null>(null)
@@ -33,7 +34,7 @@ export function useAttemptPolling(attemptId: Ref<string | null>) {
   watch(attemptId, (id) => {
     stop()
     detail.value = null; files.value = null; progress.value = null
-    samples.value = []; stdout.value = ''; stderr.value = ''; lastUpdate.value = null; error.value = ''
+    samples.value = []; samplesTruncated.value = false; stdout.value = ''; stderr.value = ''; lastUpdate.value = null; error.value = ''
     if (!id) return
     const current = generation
     let cursor = 0
@@ -54,7 +55,9 @@ export function useAttemptPolling(attemptId: Ref<string | null>) {
           const snapshot = await api<Progress>(base + '/progress?limit=1000&after_cursor=' + cursor, { signal })
           if (current !== generation) return
           progress.value = snapshot
-          samples.value = [...samples.value, ...snapshot.samples.filter(sample => sample.cursor > cursor)].slice(-50_000)
+          const combined = [...samples.value, ...snapshot.samples.filter(sample => sample.cursor > cursor)]
+          samplesTruncated.value ||= combined.length > 50_000
+          samples.value = combined.slice(-50_000)
           cursor = snapshot.next_cursor
           if (snapshot.samples.length < 1000) break
         }
@@ -77,5 +80,5 @@ export function useAttemptPolling(attemptId: Ref<string | null>) {
     void load()
   }, { immediate: true })
   onBeforeUnmount(stop)
-  return { detail, files, progress, samples, stdout, stderr, error, lastUpdate }
+  return { detail, files, progress, samples, samplesTruncated, stdout, stderr, error, lastUpdate }
 }
