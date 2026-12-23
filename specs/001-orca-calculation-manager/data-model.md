@@ -1,0 +1,123 @@
+# Data Model — Orca WebUI MVP
+
+[Specification](spec.md) · [Research](research.md) · [Agent protocol](contracts/agent-api.md) · [Browser API](contracts/browser-api.md)
+
+Сервер хранит метаданные в PostgreSQL 17, Python-модели SQLAlchemy 2 и миграции Alembic. Байты файлов хранятся в постоянном файловом томе. Агент хранит журнал и курсоры в SQLite и байты своего рабочего пространства на локальном постоянном диске. Идентификаторы основных сущностей UUID (за исключением явно указанных составных ключей и курсоров), время в UTC (timestamptz на сервере), размеры и смещения int64 в байтах, ревизии int64. В таблицах поля обязательны, если не указано иное.
+
+## Серверные сущности
+
+### User, Session, Computer
+
+| Сущность | Поля и связи | Ограничения |
+| --- | --- | --- |
+| User | id, username, password_hash, active, created_at | Имя уникально, хеш Argon2id. Учётная запись создаётся/изменяется ручной конфигурацией. Деактивация сохраняет ID автора. |
+| Session | id, user_id → User, token_hash, csrf_token, created_at, expires_at | Хеш уникален, срок действия, удаление при выходе или отключении пользователя/смене пароля. Исходный токен в HttpOnly cookie, случайное значение CSRF хранится в сессии и выдаётся авторизованному пользователю через GET /session. |
+| Computer | id, name, token_hash, active, installation_id?, last_seen_at?, orca_version?, configured_cores?, configured_memory_mib?, cpu_pct?, ram_used_bytes?, ram_total_bytes?, disk_free_bytes?, disk_total_bytes?, health_message?, observed_at?, queue_paused, queue_revision | Уникальное имя, зарегистрированная конфигурация. Текущие параметры и метрики — отчёт агента, могут отсутствовать до подключения. Состояние online вычисляется по last_seen_at (начальный таймаут 3× heartbeat, конфигурируемый). Привязка installation_id при первом корректном подключении, при активной попытке перепривязка невозможна без сверки с оператором. |
+
+Конфигурация читается при старте. Синхронизация валидных записей атомарна, изменения credential деактивируют соответствующие сессии/запросы. Для отключённого компьютера очередь остаётся, а резерв незавершённой попытки сохраняется. Новые задания ему не выдаются.
+
+### Project, Job, Dependency, Manifest
+
+| Сущность | Поля и связи | Ограничения |
+| --- | --- | --- |
+| Project | id, name, description?, created_by → User, created_at | Непустое имя, необязательное описание. |
+| Job | id, project_id → Project, author_id → User, title, created_at, updated_at, revision, state, computer_id? → Computer, queue_position?, main_input_path?, draft_manifest_id? → Manifest, frozen_manifest_id? → Manifest, prepared_manifest_id? → Manifest, latest_attempt_id? → Attempt, archived_at? | Основной .inp и компьютер обязательны при submit. Черновик имеет отдельный манифест и ревизию. После submit неизменны основные входные файлы и описание зависимостей, после первой выдачи неизменен prepared_manifest. queue_position существует только у ожидающего задания. Архив доступен для терминального состояния. |
+| Dependency | id, target_job_id → Job, source_job_id? → Job, source_job_uuid, source_job_label, source_path, target_path, canonical_target_path | target_path вводится относительно рабочего каталога основного .inp, canonical_target_path вычисляется от корня Job. Уникальность (target_job_id, canonical_target_path). Запрещены циклы, конфликты с входными файлами и пересечения файл/каталог. Исходный путь относится к рабочему дереву файлов успешной попытки. source_job_uuid и label закреплены для истории, source_job_id nullable при разрешённом удалении. |
+| Manifest | id, kind (draft, frozen, prepared, result), job_id? → Job, attempt_id? → Attempt, created_at, sealed_at?, digest?, declared_entries?, diagnostics? | digest для запечатанных манифестов. При result declared_entries и diagnostics фиксируют терминальный манифест из агента (JSON с ожидаемыми kind/path/size/hash/client ID), до завершения создаются его подтверждённые ссылки. draft изменяем по ревизии Job. Остальные манифесты запечатываются и читаются неизменно. result любого исхода sealed только после подтверждения полного состава и содержимого. |
+| ManifestEntry | id, manifest_id → Manifest, relative_path, file_kind, blob_id → FileBlob, source_job_uuid?, source_attempt_uuid?, source_path?, source_digest? | Уникальность (manifest_id, file_kind, relative_path), отсутствие конфликтов путей. file_kind input для входных манифестов, work_file/stdout/stderr/executed_input для результатов. Каналы логов и фактически исполненный .inp имеют отдельные kind, поэтому не конфликтуют с именами файлов в рабочем дереве. Граф происхождения хранит закреплённые ID и хеш без обязательного FK к удалённому источнику. |
+
+Снимок frozen содержит исходные (загруженные) файлы. Dependency фиксируется в той же транзакции submit. При первой выдаче Job проверяются успешные исходные попытки/запечатанные результаты, указанные файлы и создаётся prepared из ссылок на неизменяемые FileBlob с происхождением. Ссылки эквивалентны копии по содержимому и защищены от удаления. Агент материализует отдельные локальные файлы по relative_path, без hardlink на другой рабочий каталог. Подготовленный манифест переиспользуется всеми последующими попытками прерванного Job даже при изменении доступных исходных результатов.
+
+Относительные ссылки ORCA разрешаются относительно parent(main_input_path). target_path в API интерпретируется также относительно этой папки, source_path относительно корня рабочего дерева результата, которое сохраняет структуру исходного каталога Job. При смене основного .inp в черновике все назначения проходят повторную проверку. Нормализованное назначение не совпадает с загруженным файлом и не является его файловым предком/потомком.
+
+### Очередь и попытка
+
+Computer хранит признак паузы и ревизию своей очереди. Job хранит назначение и позицию очереди. FIFO при добавлении, пользователи могут переупорядочить/перенести только ожидающие задания (queued, waiting_dependency, blocked). Позиции уникальны среди ожидающих записей одного компьютера (DEFERRABLE UNIQUE computer_id, queue_position, NULL для записей вне очереди); перенумерация в совокупности под блокировкой. Изменение состава, порядка и паузы повышает queue_revision. Job.revision защищает от конкурирующих изменений черновика и действий над Job.
+
+| Сущность | Поля и связи | Ограничения |
+| --- | --- | --- |
+| Attempt | id, job_id → Job, number, computer_id → Computer, installation_id, prepared_manifest_id → Manifest, result_manifest_id? → Manifest, state, reserved_at, accepted_at?, launch_authorized_at?, authorization_id?, executed_input_sha256?, started_at?, process_finished_at?, finalized_at?, orca_version?, nprocs?, memory_budget_mib?, maxcore_mib?, stop_requested_at?, stop_command_id?, stop_requested_by? → User, exit_code?, signal?, termination_reason?, technical_status?, last_event_seq, last_event_digest?, receipt_id?, receipt_digest? | (job_id, number) уникален. Запланированная/активная попытка одного Job и одного компьютера максимум одна (частичные UNIQUE индексы по computer_id и job_id WHERE finalized_at IS NULL). Назначение, prepared_manifest и ID неизменны. Результат/квитанция неизменны после finalized_at. |
+| AttemptReceipt | receipt_id, attempt_uuid, job_uuid, computer_id → Computer, installation_id, manifest_id, manifest_digest, outcome, finalized_at, file_descriptors?, technical_status?, checks?, acknowledged_at? | Уникальный attempt_uuid, immutable receipt payload. Сохраняется независимо от удаления Attempt/Job до подтверждения локальной квитанции агента, после удаления задания и acknowledgement можно удалить детали файлов/проверок, сохранив ID/manifest digest/исход для сверки. |
+| UserAction | id, actor_id → User, target_kind, target_uuid, action, happened_at, details | Неизменяемый журнал влияющих на исполнение действий: submit, reorder, move, pause/resume, cancel/stop, retry, archive/delete и изменение черновика/зависимостей. Не содержит секретов. |
+| AttemptEvent | attempt_id → Attempt, seq, kind, timestamp, payload_digest, payload | PK (attempt_id, seq). События процесса упорядочены. Повтор того же seq и digest возвращает ранее подтверждённый seq, другой payload — конфликт. Действия heartbeat/передачи файлов имеют отдельные собственные механизмы идемпотентности. |
+
+Под advisory transaction lock проверить актуальные ревизии, состояние Job/Computer, граф, результаты источников, запечатанный prepared manifest. Для очередной первой готовой работы удалить её из очереди, создать Attempt(state=reserved), связать latest_attempt_id и подготовленный набор, отметить Job preparing и повысить ревизию очереди. Отправка ответа после коммита. Операции с несколькими компьютерами, cancel, retry и delete используют тот же порядок блокировки. Сетевые запросы и чтение/запись больших файлов выполняются за пределами критической транзакции.
+
+При первой выдаче prepared создаётся метаданными ссылок на уже сохранённые FileBlob. Источник может быть удалён позже только при отсутствии незавершённых и неотменённых зависимых заданий. Незавершённая попытка сохраняет prepared независимо от активности компьютера.
+
+### Файлы и доставка
+
+| Сущность | Поля и связи | Ограничения |
+| --- | --- | --- |
+| FileBlob | id, storage_key, size_bytes, sha256, created_at, state (committed, deleting) | storage_key выводится из id, путь приложения формируется сервером. Blob публикуется после проверки содержимого и устойчивой записи. После публикации неизменяем. Удаление только без ссылок из manifest/transfer. |
+| FileTransfer | id, owner_kind (draft, attempt), owner_uuid, file_kind, relative_path, total_bytes, sha256, committed_offset, blob_id? → FileBlob, state (receiving, complete, abandoned), created_at, updated_at, client_transfer_id, expected_revision?, published_entry_uuid?, published_revision? | ID генерации клиентом стабилен при повторе. Уникальность (owner_kind, owner_uuid, client_transfer_id), для итогового манифеста уникальность логического имени. Проверка неизменяемых параметров, 0 ≤ offset ≤ total. Draft transfer при создании связывается с ожидаемой ревизией; подтверждение файла не меняет Job до атомарной публикации ссылки. |
+| LogStream | attempt_id → Attempt, channel (stdout, stderr), committed_offset, final_blob_id? → FileBlob, parser_offset, updated_at | PK (attempt_id, channel). Чтение только документально подтверждённого префикса. append с проверкой смещения/хеша, после полного завершения запечатывается в FileBlob. parser_offset ≤ committed_offset. Парсер читает устойчивый префикс, атомарно фиксирует образованные точки и свой курсор, пропущенную обработку возобновляет при опросе и после restart. Частичная строка остаётся до следующей части/финального seal. |
+| MetricSample | id (монотонный cursor), attempt_id → Attempt, channel, source_offset, sample_ordinal, kind, stage, iteration?, point?, value, unit?, observed_at | Уникальность (attempt_id, channel, source_offset, sample_ordinal) для идемпотентного парсинга. Числа конечные, отсутствующие значения не генерируются. Типы SCF, Opt/OptTS, NEB/NEB-TS, Scan, Freq, generic energy/stage. |
+| ResultCheck | attempt_id → Attempt, check_key, required, status (not_run, pass, fail), evidence?, checked_at? | PK (attempt_id, check_key). Evidence — краткое описание и ссылка на лог/смещение. Проверки применимости определены в spec FR-035–037, финальная оценка сохраняется до квитанции. |
+
+Потоковый приём сериализуется на transfer/log-stream, проверяется право владельца и ожидаемое смещение. Файловые имена .part, конечные объекты и активные логи выделены сервером по ID. fsync до фиксации смещения в БД. При восстановлении bytes beyond committed_offset считаются неподтверждёнными: сверка/усечение лишнего хвоста или проверка уже переименованного полного объекта. Если физически сохранено меньше подтверждённого, вернуть ошибку целостности, сохранить данные и не выдавать новый receipt. Пересланные диапазоны сравниваются с подтверждёнными байтами. Завершение файла проверяет размер и SHA-256 целиком, fsync и rename в том же файловом томе, fsync каталогов, затем фиксирует FileBlob. Черновик публикует ссылку на FileBlob при проверке актуальной ревизии. Для результатов finalize под той же блокировкой проверяет полное отсутствие неполученных манифестных файлов и актуальное состояние Attempt, затем фиксирует все проверки и AttemptReceipt. Вычисление хешей и разбор большого лога выполняются до короткой критической транзакции на запечатанных файлах.
+
+При окончательном удалении Job оператор явно подтверждает действие. В транзакции проверяются активные/незавершённые dependents. Сведения о происхождении, ранее скопированные в prepared, сохраняются. Удаляются связанные записи/ссылки удаляемого задания и его попыток, nullable ссылки от терминальных зависимостей обнуляются, ID и метки происхождения остаются. UserAction хранит target_uuid. AttemptReceipt сохраняется независимо от удаления Job/Attempt, чтобы агент с потерянным ответом мог безопасно получить подтверждение после разрешённого удаления задания. Детали квитанции удаляемого задания допустимо очистить после подтверждения receipt агентом. Физическая очистка помечает FileBlob deleting лишь без ссылок и незавершённых передач, затем удаляет idempotently. После перезапуска чистка продолжится по помеченным записям, недоступным для новых ссылок. Архивирование только устанавливает archived_at.
+
+## Состояния и переходы
+
+### Job
+
+| Код | UI | Разрешённые переходы / условие |
+| --- | --- | --- |
+| draft | Черновик | queued / waiting_dependency / blocked после submit и проверки. |
+| queued | В очереди | preparing после reserve, waiting_dependency / blocked по готовности, cancelled при отмене. |
+| waiting_dependency | Ожидает зависимости | queued при готовности, blocked при ошибке/пропаже результата, cancelled. |
+| blocked | Заблокировано | waiting_dependency / queued при переоценке (например ручной retry источника и успех), cancelled. |
+| preparing | Подготовка | running после сообщения о запуске, transferring_results после прерывания/ошибки/подтверждённой остановки до запуска. |
+| running | Выполняется | transferring_results при терминальном исходе процесса. |
+| transferring_results | Передача результатов | succeeded / failed / interrupted / cancelled только при durable finalize. |
+| succeeded | Успешно завершено | archive/delete при соблюдении условий. |
+| failed | Ошибка | archive/delete при соблюдении условий, новый вариант — новый Job. |
+| interrupted | Прервано | queued / waiting_dependency / blocked по ручному retry (prepared сохранён), archive/delete. |
+| cancelled | Отменено | archive/delete при соблюдении условий. |
+
+waiting_dependency / blocked — отображаемое и хранимое состояние готовности ожидания, при каждом переходе источника и перед reserve заново проверяется. Если first run подготовил prepared, retry не пересчитывает зависимости. Отсутствие связи не изменяет Job.state. Если блокированное/ожидающее состояние изменилось, очередь рассматривает следующее готовое задание. Состояние отмены запущенной попытки подтверждается после остановки/исхода и сохранения файлов, до этого UI показывает pending stop. Архивирование — отдельный признак, retry архивированного прерванного Job требует снять архив при подтверждённом действии.
+
+### Attempt
+
+```mermaid
+stateDiagram-v2
+    [*] --> reserved
+    reserved --> preparing: accept confirmed
+    preparing --> launch_authorized: prepared verified + start allowed
+    launch_authorized --> running: started
+    reserved --> uploading: confirmed cancellation / preparation failure / interruption
+    preparing --> uploading: confirmed process absent
+    launch_authorized --> uploading: confirmed terminal outcome
+    running --> uploading: process terminal
+    uploading --> succeeded: complete + checks pass
+    uploading --> failed: complete + error
+    uploading --> interrupted: complete + external stop
+    uploading --> cancelled: complete + confirmed user stop
+```
+
+Повтор/запоздалое сообщение не переводит попытку назад. Владелец attempt неизменяем. Сервер принимает итоговое событие из ранних состояний при доказанном отсутствии процесса (например подготовка была прервана). Запрос stop фиксируется отдельно, до разрешения старта launch отклоняется. Если разрешение старта уже выдано, команда остаётся до подтверждения остановки или фактического завершения. После восстановления связи агент транслирует фактический исход, успешное завершение до применения stop может быть успешным. События и receipt имеют устойчивые идентификаторы.
+
+Terminal receipt выдаётся для каждого подтверждённого исхода и содержит все сохранённые файлы, включая частичные и логи. Succeeded возможен только при технически успешном завершении, всех обязательных применимых проверках и полном сохранении. Failed при запуске/технической ошибке/несходимости или невозможности подтвердить обязательную проверку. Interrupted — внешнее прерывание. Cancelled — подтверждённая пользовательская остановка или отмена до старта.
+
+## Модель локального агента (SQLite)
+
+| Сущность | Поля | Назначение |
+| --- | --- | --- |
+| AgentState | installation_id, computer_id?, schema_version, last_receipt_id? | Стабильная идентичность установки, соответствие регистрации. Локальные параметры и токен хранятся в отдельной конфигурации TOML 0600. |
+| LocalAttempt | attempt_id, job_id, prepared_manifest_id, digest, local_work_root, boot_id?, unit_name?, state, launch_intent_at?, launch_marker?, terminal_marker?, exit_code?, signal?, stop_command_id?, next_event_seq, receipt_id?, receipt_digest? | Запись до принятия/запуска. Единственная активная локальная попытка, закрытие после сохранённой квитанции. UUID unit и маркеры согласованы с ID. |
+| PendingEvent | attempt_id, seq, payload, payload_digest, acked_at? | Устойчивый журнал состояния/команд, отправка по порядку; удаление после подтверждения при сохранении итоговых данных. |
+| LocalTransfer | attempt_id, client_transfer_id, file_kind, relative_path, size, sha256, committed_offset, state, server_transfer_id? | Повторяемая загрузка/скачивание, сверка с сервером перед возобновлением. |
+| LocalLogCursor | attempt_id, channel, server_committed_offset | Подтверждённый сервером префикс; полные логи остаются на диске до receipt. |
+
+При обновлении агента версионированные SQLite migrations выполняются транзакционно после проверяемой локальной копии БД, с сохранением прежних attempt directories и receipt. Хранилище /var/lib/orca-agent имеет отдельный приватный каталог состояния, attempt directory с рабочим деревом, stdout/stderr, запечатанным executed_input и маркерами запуска/исхода. Маркеры записывает wrapper, независимый от сервиса агента. Долговечные переходы SQLite и маркеров выполняются перед передачей соответствующего подтверждения. Если launcher crash после launch intent, проверяются unit/cgroup, boot ID, launch/outcome marker. Активный unit продолжает расчёт, терминальный маркер инициирует передачу, подтверждённое отсутствие процесса после неопределённого запуска означает interruption. Разрешение на автоматический повтор той же попытки отсутствует. При невозможности установить исход резерв остаётся. Повтор ручным действием получает новый ID и прежний prepared manifest. После receipt и SQLite commit удаляется только локальный attempt directory, метаданные receipt сохраняются для сверки.
+
+## Проверяемые инварианты
+
+1. Все опубликованные ManifestEntry ссылаются на committed FileBlob. До server receipt локальные файлы сохранены.
+2. На Job и Computer максимум одна нефинализированная попытка, независимо от очереди/потери связи.
+3. Замороженные манифесты и описание зависимостей неизменяемы. Retry воспроизводит prepared.
+4. Зависимости ацикличны, canonical path и scope конечного файла проверены, происхождение сохраняется при разрешённом удалении.
+5. Все агрегаты и графики можно восстановить из сохранённого исходного лога и exit metadata, неизвестное значение остаётся неизвестным.
+6. Состояния PostgreSQL/файлового тома и SQLite/локальных файлов сохраняются при restart. Согласованный бэкап и восстановление проверяют соответствие ID, списка файлов, размеров и SHA-256.

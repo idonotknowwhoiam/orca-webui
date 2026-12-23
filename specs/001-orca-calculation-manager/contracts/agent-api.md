@@ -1,0 +1,94 @@
+# Agent API and local service contract — /api/v1/agent
+
+[Data model](../data-model.md) · [Research](../research.md) · [Browser API](browser-api.md)
+
+All requests initiated by agent over HTTPS with TLS peer verification, Authorization: Bearer <individual computer token>. A stable installation_id UUID generated on first configure is sent with poll and agent metadata, all other requests carry X-Agent-Installation header. Server resolves computer from credential, verifies registration and install binding, then checks ownership of each attempt and entry. Tokens are never included in messages or logs. HTTP status/error shape from browser contract. All actions idempotent by attempt ID, stable client ID, event seq or checked prefix. A 409 includes conflict/current known attempt or committed offset when authorized. Unknown/unauthorized attempt rejected. Agent records local failure diagnostically and retries only safe operations. Request timeout, backoff, bounded chunks. Poll/control continues during file transfer.
+
+## Registration, polling and assignment
+
+Computer is configured manually on server (unique name, token hash). Local CLI saves address, token, ORCA path, allocated cores and memory and persistent install UUID. No inbound port required on computing computers.
+
+| Method / path | Request | Response |
+| --- | --- | --- |
+| POST /poll | {installation_id, agent_version, orca_version?, configured_cores, configured_memory_mib, cpu_pct?, ram_used_bytes?, ram_total_bytes?, disk_free_bytes?, disk_total_bytes?, observed_at, boot_id, local_attempt_id?, local_state?, ready_for_assignment, last_receipt_id?} | 200 {computer_id, server_time, poll_after_ms, assignment?, stop?, receipt?, message?} |
+| GET /attempts/{id} | — | 200 {state, last_acked_seq, assignment, stop?, receipt?} |
+| GET /attempts/{id}/input-manifest | — | 200 immutable {manifest_id, digest, main_input_path, entries: [{entry_id, relative_path, size_bytes, sha256}], provenance} |
+| GET /attempts/{id}/input-files/{entry_id} | optional Range bytes=offset- | 200 or 206 raw streamed file, range metadata, X-File-SHA256 |
+| POST /attempts/{id}/accept | {manifest_id, digest} | 200 {state: preparing, last_acked_seq}, repeated same accept returns committed state |
+
+Assignment = {attempt_id, job_id, attempt_number, computer_id, prepared_manifest_id, manifest_digest, main_input_path, reserved_at, state}. Stop = {command_id, attempt_id, requested_at}. Stable Receipt defined below. If server has an active reservation it returns the same assignment for that computer, never creates a new one. If poll local_attempt_id identifies a finalized attempt return its receipt; do not assign until agent confirms no active local work and ready_for_assignment. New assignment possible only if active registration, ready agent, free computer, enabled queue and first ready Job, and no inconsistent installation binding. Poll is also heartbeat/update of telemetry. Server records receipt completion separately from online state. Local ID unknown while server has launch authorization/previous acceptance but lost local state requires reconciliation, not relaunch. When communication cannot establish authoritative process state, reservation remains. Unknown local_attempt_id or last_receipt_id after a server restore returns 409 and holds dispatch pending operator reconciliation. Poll reports an acknowledged local receipt once stored in SQLite; the server persists acknowledgement independently of Job deletion.
+
+## Launch, event reporting and stop
+
+1. Persist assignment and manifest metadata in SQLite (one local active attempt). Verify digest, materialize full input tree under new attempt root with safe paths, resume bounded transfers, compare SHA-256 and size; preserve prepared data. Record acceptance idempotently and actual resource settings locally.
+2. Generate executed .inp from immutable original, save separate executed copy. Provide metadata (ORCA version, nprocs, configured budget and maxcore) before launching. Request launch permission. Stop before launch denies new permission; prepare/launch interruption can be reported terminal with verified no process.
+3. Persist launch intent before requesting systemd start on deterministic orca-attempt@<uuid>.service, wrapper writes exclusive durable marker before starting ORCA and persists terminal outcome independent of agent. No automatic second execution of same UUID. On restart reconcile unit/cgroup + boot ID + marker before making a terminal decision. Process startup authorisation in server remains fixed across requests. A retry request for authorization retrieves the same decision, current stop status remains authoritative. If stop arrived after launch authorization, agent stops unit/cgroup on receipt and records actual outcome.
+4. Report events in local monotonic order. Agent manages the actual process and knows terminal reason, server records technical outcome and supported checks on its durable log.
+
+| Method / path | Request | Response |
+| --- | --- | --- |
+| POST /attempts/{id}/authorize-launch | {manifest_digest, executed_input_sha256, orca_version, nprocs, memory_budget_mib, maxcore_mib} | 200 {authorized, authorization_id?, stop?, state}; 409 on data/state mismatch |
+| POST /attempts/{id}/events | {seq, kind, observed_at, payload} | 200 {last_acked_seq, state, stop?}; repeated same seq and payload digest acknowledged |
+| GET /attempts/{id}/stop | — | 200 {stop: null or Stop} |
+
+Event kinds:
+
+| Kind | Payload |
+| --- | --- |
+| started | {authorization_id, boot_id, unit_name, started_at} |
+| terminal | {reason: exited / launch_error / external_interruption / user_stop, exit_code?, signal?, process_finished_at, no_active_process: true, diagnostics?, applied_stop_command_id?} |
+| stop_applied | {command_id, no_active_process: true, observed_at} (only once cgroup stopped or complete) |
+| agent_problem | {code, message} (operational problem without terminal claim; allows diagnosis while reservation remains) |
+
+Events ordered by seq contiguous from 1. Duplicate event identical payload acknowledged. Gap/conflicting event returns 409 with expected seq. Terminal claim requires proof on agent side no continuing process for attempt (unit/cgroup + boot/exit marker), uploads remaining files for all outcomes before finalization. If stop was not actually applied before natural completion, report actual terminal outcome. Terminal event moves Attempt uploading, Job transferring_results. Event metadata records process outcome, reservation remains through receipt. Stop is level-triggered and persisted on server through confirmation/finalization; acknowledgement before process stopped is insufficient. User cannot cancel a running unit via arbitrary executable/CLI argument.
+
+## Logs and result file transport
+
+Persist local stdout/stderr independently of transport. Log offsets are per channel, only committed prefix visible. Shared transfer rules/headers from [browser contract](browser-api.md#chunk-transfer-shared-with-agent): raw bytes, Upload-Offset, Content-Length, X-Chunk-SHA256, default chunk cap 4 MiB, prefix verified durably, duplicate bytes compared, 409 returns cursor. No simultaneous writes of same transfer. File paths are relative, normalized within per-attempt root. Stream checksums and writes with bounded memory.
+
+| Method / path | Request | Response |
+| --- | --- | --- |
+| GET /attempts/{id}/logs/{channel}/status | stdout or stderr | 200 {committed_offset, sealed, sha256?} |
+| PUT /attempts/{id}/logs/{channel}/chunks | raw chunk headers/body | 200 {committed_offset}; 409 on conflict |
+| POST /attempts/{id}/result-manifest | {manifest_digest, entries: [{client_transfer_id, kind, relative_path, size_bytes, sha256}], diagnostics: [{code, relative_path?, message}]} | 201/200 {manifest_id, transfers: [{client_transfer_id, transfer_id?, committed_offset, state}]} stable manifest for this terminal attempt |
+| GET /attempts/{id}/result-manifest | — | 200 {manifest_id, digest, entries, transfers} |
+| GET /attempts/{id}/transfers/{transfer_id} | — | 200 {committed_offset, state, sha256?} |
+| PUT /attempts/{id}/transfers/{transfer_id}/chunks | raw chunk | 200 {committed_offset} |
+| POST /attempts/{id}/transfers/{transfer_id}/complete | — | 200 {file_entry_id, size_bytes, sha256, state: complete}; repeated result same |
+| POST /attempts/{id}/logs/{channel}/seal | {size_bytes, sha256} | 200 {file_entry_id, size_bytes, sha256, sealed: true} |
+| POST /attempts/{id}/finalize | {manifest_id, manifest_digest, terminal_event_seq} | 200 Receipt or 409 missing transfers, unsealed logs, absent terminal proof or hash mismatch |
+| GET /attempts/{id}/receipt | — | 200 Receipt; 409 incomplete |
+
+ResultManifest entries cover all regular files remaining in attempt working tree, including original/modified input materials, saved geometries, binaries, other outputs for success/failure/interruption/cancellation; plus separately stored executed_input (if prepared), stdout/stderr (empty accepted if no content). kind work_file paths are the actual tree, kind executed_input path follows original main .inp, stdout/stderr use separate channel entries. Server verifies unique (kind, path), canonical paths, size, checksum, stable digest. For executed_input verify the digest authorized before launch. A terminal manifest may exclude unsafe/nonregular entries with explicit diagnostic, and unresolved required-output/integrity diagnostics prevent a succeeded outcome. Only non-symlink regular files under allowed workdir are accepted. If unsafe path or changed source file discovered, report diagnostic, preserve local data and collect valid files. Manifest records diagnostic for excluded unsafe/nonregular data, without reading external target bytes. Terminal manifest is generated once stable after process absence, persisted on agent; full files must remain accessible until receipt. Log seal uses fully committed channel bytes and SHA-256; final manifest references sealed log blobs. A different digest for same already accepted terminal manifest is a conflict requiring reconciliation, never overwrite confirmed bytes.
+
+Manifest digest = SHA-256 of canonical JSON (UTF-8, ensure_ascii=false, sorted keys, compact separators). Input digest object {manifest_id, main_input_path, entries: [{entry_id, relative_path, size_bytes, sha256}]} with entries sorted by relative_path. Result digest object {entries: [{client_transfer_id, kind, relative_path, size_bytes, sha256}], diagnostics: [{code, relative_path?, message}]} with entries sorted by (kind, relative_path) and diagnostics sorted by (code, relative_path or empty string, message). UUID strings canonical lowercase, absent optional relative_path omitted; no floats. Contract tests compare client/server digest byte-for-byte. Unicode paths preserve original spelling beyond canonical path validation.
+
+Receipt = {receipt_id, attempt_id, manifest_id, manifest_digest, outcome: succeeded / failed / interrupted / cancelled, finalized_at, files: [{kind, relative_path, size_bytes, sha256}], technical_status, checks}. Complete only after all declared transfer bytes and log seals are durable and immutable, technical result calculated from exit metadata and full raw logs with applicable checks (FR-035–037), database transaction finalizes Attempt, updates Job/queue dependencies and stores receipt. Identical finalize returns same receipt. Agents compare manifest digest and file list, persist receipt in SQLite before cleanup. Lost receipt response: retry or GET, then verify receipt. Receipt remains accessible to its original authenticated computer/install even if the server Job is explicitly deleted before the agent receives the receipt; only receipt metadata remains outside the deleted Job/Attempt. After persisted receipt, poll acknowledges last_receipt_id. On restart receipt already persisted permits idempotent removal of local attempt root. Until receipt, keep local files including unsuccessful attempts; prohibition holds during failure, disconnect or server restart.
+
+## Recovery scenarios (contract invariants)
+
+| Situation | Required behavior |
+| --- | --- |
+| Poll reservation committed, response lost | Same ID/reservation returned on next poll; no additional attempt. |
+| Accept/authorize response lost | Same committed state/authorization returned. If local launch intent exists, reconcile instead of relaunch. |
+| Agent dies before/after systemd launch | Wrapper launch/outcome markers plus systemd cgroup identify actual state. If unit still active continue. Confirmed absence with uncertain start yields interrupted, all files recovered. |
+| Connection lost during ORCA | Independent process continues, agent buffers local data, no new assignment or duplicate; UI stale state separately. |
+| Server crash during append/rename / DB commit | Reconcile durable prefix, excess unconfirmed bytes, final object; replay same chunk/complete. Never confirm unavailable bytes. |
+| Terminal result uploaded but finalize/receipt response lost | Store once, return identical receipt, cleanup only after local commit. |
+| Restart of powered-off computer | Known attempt unit not auto-restarted; recover remaining files and report interrupted if no durable terminal outcome. |
+| Cancel/launch race | Authorization and stop serialize on server; stop before authorize denies. Stop after authorization delivered persistently, actual cgroup stop or natural outcome confirmed before queue is freed. |
+| Restore lost knowledge of local attempt/receipt | Stop dispatch for that computer, show reconciliation error. Preserve agent files, verify backup/receipt/attempt identity before resuming. |
+| Wrong token, install or attempt ownership | Reject request without returning unrelated content. Rebinding unknown install with active reservation requires operator reconciliation. |
+
+## Local interface and installation
+
+Future package console entry point orca-agent, local CLI:
+
+| Command | Contract |
+| --- | --- |
+| orca-agent configure --config PATH | Interactive server URL (HTTPS production), individual token (masked), absolute existing executable ORCA path, positive allocated cores and memory MiB with OS reserve. Save TOML 0600, stable installation_id. |
+| orca-agent check --config PATH | Validate config, local ORCA/version/resources, persistent storage and available systemd units, server authentication. Clear failure exit code and diagnostic without secret. |
+| orca-agent run --config PATH | Background poll, recovery, supervision and transfer; managed by orca-agent.service, restart-on-failure, autostart. |
+| orca-agent status --config PATH | Locally read identity, active attempt, last contact and diagnostics, no secrets. |
+
+Installed service account and directories created by administrator via documented installation. Template unit orca-attempt@.service accepts validated UUID and invokes dedicated runner (fixed ORCA path and local config, no arbitrary shell). Separate execution UID/permissions and systemd sandbox allow only current workspace plus installation/libraries and required local MPI environment. Agent state/token/other jobs/home excluded. No restart of attempt after power loss. Stop via narrowly authorized unit management, KillMode=control-group. Runner durable launch/outcome marker; local SQLite and files survive service restart. Configuration changes are applied safely for future attempts, active attempt retains resource snapshot.
