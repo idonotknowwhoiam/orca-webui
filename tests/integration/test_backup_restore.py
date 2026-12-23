@@ -77,3 +77,26 @@ def test_compose_backup_failure_and_isolated_restore():
         assert client.get(path).json() == before
         assert client.get(path + '/input/files/' + entry['id']).content == before_bytes
     assert command(RESTORE, str(snapshot), check=False).returncode != 0
+
+
+@pytest.mark.skipif(os.environ.get('ORCA_TEST_BACKUP_TIMER') != '1', reason='Requires dedicated Linux Docker host with installed test backup timer')
+def test_scheduled_backup_uses_same_verified_snapshot():
+    """The test host has its timer configured with a short calendar interval and isolated volumes."""
+    import time
+    backup_dir = Path(os.environ['ORCA_BACKUP_DIR'])
+    previous = (backup_dir / 'last-verified').read_text() if (backup_dir / 'last-verified').exists() else None
+    subprocess.run(['systemctl', 'start', 'orca-webui-backup.timer'], check=True)
+    try:
+        deadline = time.monotonic() + 120
+        while time.monotonic() < deadline:
+            result = command(BACKUP, '--status', check=False)
+            marker = backup_dir / 'last-verified'
+            if result.returncode == 0 and marker.exists() and marker.read_text() != previous:
+                trigger = subprocess.run(['systemctl', 'show', 'orca-webui-backup.timer', '--property=LastTriggerUSecMonotonic', '--value'],
+                                         check=True, capture_output=True, text=True)
+                assert int(trigger.stdout.strip()) > 0
+                return
+            time.sleep(2)
+        pytest.fail('Scheduled backup did not create a new verified snapshot')
+    finally:
+        subprocess.run(['systemctl', 'stop', 'orca-webui-backup.timer'], check=True)

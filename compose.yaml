@@ -48,6 +48,7 @@ services:
     restart: unless-stopped
     environment:
       ORCA_HOST: ${ORCA_HOST:-orca.example.org}
+      ORCA_CADDY_TLS: ${ORCA_CADDY_TLS:-}
     ports:
       - "${ORCA_HTTP_PORT:-80}:80"
       - "${ORCA_HTTPS_PORT:-443}:443"

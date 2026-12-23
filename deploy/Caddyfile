@@ -1,3 +1,4 @@
 {$ORCA_HOST} {
-    reverse_proxy app:8000
+	{$ORCA_CADDY_TLS}
+	reverse_proxy app:8000
 }

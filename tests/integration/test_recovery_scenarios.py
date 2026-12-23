@@ -56,3 +56,27 @@ def test_agent_disconnect_external_interruption_and_retry():
             if job['state'] == 'running':
                 client.post(path + '/cancel', json={'revision': job['revision']}).raise_for_status()
                 wait_for(client, path, lambda j: j['state'] == 'cancelled')
+
+
+@pytest.mark.skipif(os.environ.get('ORCA_TEST_REBOOT') != '1', reason='Requires authorized disposable Linux host with reboot command')
+def test_linux_reboot_does_not_relaunch_same_attempt():
+    import shlex
+    origin = os.environ['ORCA_TEST_ORIGIN']
+    command = shlex.split(os.environ['ORCA_TEST_REBOOT_COMMAND'])
+    assert command
+    with httpx.Client(base_url=origin + '/api/v1', verify=ssl.create_default_context(cafile=os.environ['ORCA_TEST_CA_FILE']),
+                      headers={'Origin': origin}, timeout=15, trust_env=False) as client:
+        login = client.post('/session', json={'username': os.environ.get('ORCA_TEST_USERNAME', 'researcher-one'),
+                                                'password': os.environ.get('ORCA_TEST_PASSWORD', 'alice-password')})
+        login.raise_for_status()
+        client.headers['X-CSRF-Token'] = login.json()['csrf_token']
+        node = next(item for item in client.get('/computers').json() if item['name'] == os.environ['ORCA_TEST_REBOOT_COMPUTER'])
+        project = client.post('/projects', json={'name': f'Reboot {uuid4()}'})
+        project.raise_for_status()
+        path = submit(client, project.json()['id'], node['id'], 180)
+        running = wait_for(client, path, lambda job: job['state'] == 'running')
+        subprocess.run(command, check=True, timeout=120)
+        interrupted = wait_for(client, path, lambda job: job['state'] == 'interrupted', seconds=300)
+        assert interrupted['latest_attempt_id'] == running['latest_attempt_id']
+        assert len(interrupted['attempts']) == 1
+        assert interrupted['prepared_manifest_id'] == running['prepared_manifest_id']

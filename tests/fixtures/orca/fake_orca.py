@@ -31,7 +31,7 @@ def main() -> int:
         raise ValueError("unknown test mode")
     if mode == "isolation":
         probes = {}
-        for path in ("/var/lib/orca-agent/state.sqlite3", "/etc/orca-agent/agent.toml", "/root", "/home"):
+        for path in ("/var/lib/orca-agent/state.sqlite3", "/var/lib/orca-agent/attempts", "/etc/orca-agent/agent.toml", "/root", "/home", "/opt/orca-agent"):
             try:
                 metadata = Path(path)
                 if metadata.is_dir():
@@ -50,13 +50,19 @@ def main() -> int:
         cgroup = Path("/proc/self/cgroup").read_text()
         match = re.search(r"orca-attempt@([0-9a-f-]{36})\.service", cgroup)
         if match:
-            marker = Path("/var/lib/orca-agent/attempts") / match.group(1) / "metadata/launch.json"
+            metadata = Path("/var/lib/orca-agent/attempts") / match.group(1) / "metadata"
+            for name in ("launch.json", "started.json", "terminal.json", "executed.inp", "stop-applied.json"):
+                try:
+                    with (metadata / name).open("r+b"):
+                        pass
+                    probes[f"protected_{name}"] = False
+                except OSError:
+                    probes[f"protected_{name}"] = True
             try:
-                with marker.open("r+b"):
-                    pass
-                probes["launch_marker_write"] = False
+                (metadata / "tamper").write_text("tamper")
+                probes["metadata_write"] = False
             except OSError:
-                probes["launch_marker_write"] = True
+                probes["metadata_write"] = True
         else:
             probes["launch_marker_write"] = False
         input_path.with_suffix(".isolation.json").write_text(json.dumps(probes))

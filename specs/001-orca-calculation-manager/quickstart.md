@@ -2,18 +2,18 @@
 
 [Plan](plan.md) · [Specification](spec.md) · [Data model](data-model.md) · [Browser contract](contracts/browser-api.md) · [Agent contract](contracts/agent-api.md)
 
-Руководство задаёт команды и ожидаемые результаты **после реализации** перечисленных в плане компонентов. На этапе проектирования приложения, миграций, образов и тестовых скриптов ещё нет, поэтому команды ниже не выполнялись. Использовать отдельный стенд с тестовой конфигурацией и томами, без рабочих исследовательских данных.
+Руководство описывает развёртывание реализованного MVP и приёмочные сценарии. Фактически пройденные проверки и оставшиеся условия стенда записаны в конце документа. Использовать отдельный стенд с тестовой конфигурацией и томами, без рабочих исследовательских данных.
 
 ## 1. Предварительные условия
 
-- Linux управляющий сервер с Docker Engine и Docker Compose v2, доступным сетевым адресом; домен и открытый доступ к HTTPS для публичного размещения. Для внутреннего адреса настроить доверие к CA Caddy в браузерах и на компьютерах агентов.
+- Linux управляющий сервер с Docker Engine и Docker Compose v2, доступным сетевым адресом; домен и открытый доступ к HTTPS для публичного размещения. Для внутреннего DNS-имени задать ORCA_CADDY_TLS="tls internal" в Compose environment и настроить доверие к CA Caddy в браузерах и на компьютерах агентов.
 - Два Linux-компьютера/VM с systemd и Python 3.13, доступом к HTTPS сервера; на одном не требуется публичный IP/входящий порт. На реальных вычислительных машинах установлены ORCA 6.1 и необходимый MPI, проверены версии и базовый локальный запуск по руководству ORCA.
 - Для локальной разработки uv, Node.js 24 LTS, npm, Python 3.13. Тестовые данные и тестовый заменитель ORCA под tests/fixtures/orca; для проверки научных форматов использовать разрешённые реальные fixture-логи, тестовый заменитель не является научным расчётом.
 - Два пользователя и два уникальных токена агентов; токены/пароли задаёт администратор, конфигурация не публикуется в Git, доступ к файлам конфигурации ограничен.
 
 ## 2. Развернуть сервер
 
-Из корня репозитория создать локальную конфигурацию и секреты на основе будущих файлов примера. Серверный CLI config hash-password интерактивно получает пароль и генерирует Argon2id hash, hash-token получает индивидуальный случайный токен и выводит его hash. Исходный токен передаётся ответственному за конкретный компьютер защищённым способом.
+Из корня репозитория создать локальную конфигурацию и секреты на основе файлов примера. Серверный CLI config hash-password интерактивно получает пароль и генерирует Argon2id hash, hash-token получает индивидуальный случайный токен и выводит его hash. Исходный токен передаётся ответственному за конкретный компьютер защищённым способом.
 
 ```bash
 cp deploy/config.example.toml deploy/config.toml
@@ -63,19 +63,19 @@ sudo -u orca-agent /opt/orca-agent/.venv/bin/orca-agent status --config /etc/orc
 
 ## 4. Автоматизированные проверки
 
-Команды после создания тестов (последующий workflow). Интеграционные DB-тесты работают с отдельной PostgreSQL/отдельным тестовым Compose project, DB DSN и file root берутся из тестовой конфигурации. Тестировать systemd на Linux, поскольку процессы/изоляция платформозависимы.
+Команды проверки пакетов и сквозных сценариев. Интеграционные DB-тесты работают с отдельной PostgreSQL/отдельным тестовым Compose project, DB DSN и file root берутся из тестовой конфигурации. Тестировать systemd на Linux, поскольку процессы/изоляция платформозависимы.
 
 ```bash
-uv run --project backend --locked pytest backend/tests
+ORCA_TEST_DATABASE_URL=postgresql://TEST_USER:TEST_PASSWORD@TEST_HOST/postgres uv run --project backend --locked pytest backend/tests
 uv run --project agent --locked pytest agent/tests
 uv run --project backend --locked --with ./agent pytest tests/integration
 npm --prefix frontend ci
 npm --prefix frontend run test
 npm --prefix frontend run build
-(cd frontend && npm exec -- playwright test ../tests/e2e)
+(cd frontend && npm exec -- playwright install chromium && npm exec -- playwright test)
 ```
 
-На Linux/двух агентах запустить сквозные тесты с изолированными конфигурациями и test executable, затем отдельно smoke с реальной ORCA. Проверить SC-001–016 по таблице ниже. Настоящий PostgreSQL требуется для row/advisory locks и частичных уникальных индексов. Проверки с test executable включают controlled exit/slow writes, binary file > нескольких chunks, частичные строки лога, циклы/конфликты и намеренные разрывы.
+Для E2E задать ORCA_TEST_ORIGIN, тестовые ORCA_TEST_USERNAME/ORCA_TEST_PASSWORD и ORCA_TEST_USERNAME_TWO/ORCA_TEST_PASSWORD_TWO, ORCA_TEST_AGENT=1 для синтетических расчётов. Прямые Linux integration-сценарии активируются ORCA_TEST_SYSTEMD_STOP=1, ORCA_TEST_RECOVERY=1, ORCA_TEST_SYSTEMD_ISOLATION=1, ORCA_TEST_DEPENDENCY_CHAIN=1 с ORCA_TEST_CA_FILE и тестовыми агентами. Проверки backup/restore используют ORCA_TEST_BACKUP_RESTORE=1, отдельные проекты/порты и переменные из `tests/integration/test_backup_restore.py`. Проверки планового Linux backup и reboot узла требуют отдельного разрешённого стенда и явных ORCA_TEST_BACKUP_TIMER=1 / ORCA_TEST_REBOOT=1. На Linux/двух агентах запустить сквозные тесты с изолированными конфигурациями и test executable, затем отдельно smoke с реальной ORCA. Проверить SC-001–016 по таблице ниже. Настоящий PostgreSQL требуется для row/advisory locks и частичных уникальных индексов. Проверки с test executable включают controlled exit/slow writes, binary file > нескольких chunks, частичные строки лога, циклы/конфликты и намеренные разрывы.
 
 ## 5. Сквозные сценарии приёмки
 
@@ -184,3 +184,9 @@ docker compose -p orca-restore --env-file deploy/restore-test.env up -d --build
 ### US7 — обзор, история и удаление
 
 24.12.2026: 69 backend-тестов PostgreSQL, 5 Vitest-тестов, production build и `us7_history.spec.ts` прошли. Контрактные проверки Dashboard и пагинации, архив/возврат/подтверждённое удаление двумя пользователями, блокировка по зависимым Job, независимая полная receipt до cleanup acknowledgement и compacted 410 после него, удаление только неприкреплённых blobs и повторная очистка deleting marker после рестарта. `test_dependency_chain.py` повторно прошёл с удалением исходного NEB-TS Job — FREQ сохранил подготовленный alias с исходным SHA-256 и UUID попытки, nullable source_job_id корректно обнулён.
+
+### Итоговая автоматизированная проверка
+
+24.12.2026: PostgreSQL 17.12, Python 3.13, Node.js 24 в production image, Caddy 2.10.2, Linux systemd 252. Все 6 Playwright сценариев US1/2/3/5/6/7 прошли совместно (в том числе вложенный input, SCF, isolation probe, SHA-256 бинарного файла 9 437 187 байт, два browser contexts). Backend — 72 теста, agent — 22 теста, Vitest — 6 тестов, production build. Дополнительные Linux integration: 9 тестов пройдены, один условный тест backup запускался отдельным набором (2 passed, scheduled timer skipped). Переустановка приложения и clean Compose up --build --wait прошли; `/health/ready` 200, `/jobs/queue` HTML fallback, неизвестный API 404 JSON, Dashboard/Computers 200 с проверенной внутренней CA. Caddyfile валиден для public DNS и tls internal. `alembic check` — no new upgrade operations detected. OpenAPI 50 путей с Pydantic JSON DTO, common error schema и binary chunk headers; receipt digest и конкурентный finalize проверены. Смоделирован ENOSPC после частичной физической записи: 503, подтверждённый курсор не изменился, повтор успешно завершил передачу. Метрический ingest ограничивает batch flush, UI ограничивает размер видимого лога/графиков, stale ответ предыдущей попытки игнорируется. Ручной backup/restore итогового образа и неудачный следующий backup повторно проверены, `start --wait app` ожидает readiness.
+
+Оставшиеся приёмочные задачи **T072, T099, T101**. Для полного SC-009–013/SC-016 нужен разрешённый Linux Docker-хост для фактического планового backup с host timer и реальный reboot тестового вычислительного узла с проверкой прежней SQLite/UUID. Для SC-002/SC-008/SC-015 нужен двухузловой Linux ORCA 6.1/MPI стенд и реальные логи всех специализированных типов. Реальный SCF/SP smoke ORCA 6.1.1/MPI уже был успешно выполнен в T047; локальный systemd isolation probe прошёл с синтетическим ORCA. Реальные дополнительные узлы в данном сеансе не предоставлены. Автоматическая проверка не разрешила подключение Docker socket хоста к привилегированному тестовому контейнеру для таймера. Выражение `daily` проверено `systemd-analyze calendar`, фактический запуск таймера ожидает разрешённого хоста. Тестовые сценарии `test_scheduled_backup_uses_same_verified_snapshot` и `test_linux_reboot_does_not_relaunch_same_attempt` готовы, отключены по умолчанию и требуют явно настроенного одноразового стенда.

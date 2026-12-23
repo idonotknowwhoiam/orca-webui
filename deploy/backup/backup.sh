@@ -44,7 +44,7 @@ finish() {
     rc=$?
     trap - EXIT
     if (( app_stopped )); then
-        docker compose start app || rc=1
+        docker compose start --wait app || rc=1
     fi
     if (( success == 0 || rc != 0 )); then
         write_status failure || true
@@ -80,7 +80,7 @@ docker compose run --rm --no-deps -T --entrypoint tar app -C /var/lib/orca-serve
 docker compose run --rm --no-deps -T --entrypoint tar proxy -C /data -cf - . > "$staging/tls.tar"
 tar -tf "$staging/files.tar" >/dev/null
 tar -tf "$staging/tls.tar" >/dev/null
-docker compose start app
+docker compose start --wait app
 app_stopped=0
 printf '%s\n' "$(date +%s)" > "$staging/completed_at"
 (cd "$staging" && sha256sum -- * > SHA256SUMS && sha256sum -c SHA256SUMS >/dev/null)
