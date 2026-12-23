@@ -3,9 +3,12 @@
 from contextlib import contextmanager
 from hashlib import sha256
 import json
+import os
+import tempfile
 import sqlite3
 from pathlib import Path
 from uuid import UUID
+from datetime import datetime, timezone
 
 SCHEMA = """
 CREATE TABLE IF NOT EXISTS agent_state (
@@ -69,6 +72,18 @@ CREATE TABLE IF NOT EXISTS local_log_cursor (
 """
 
 
+SCHEMA_VERSION = 2
+RECONCILIATION_SCHEMA = """
+CREATE TABLE IF NOT EXISTS local_reconciliation (
+    id INTEGER PRIMARY KEY,
+    happened_at TEXT NOT NULL,
+    old_receipt_id TEXT,
+    new_receipt_id TEXT,
+    reason TEXT NOT NULL
+)
+"""
+
+
 def canonical_json(data) -> str:
     return json.dumps(data, sort_keys=True, ensure_ascii=False, separators=(",", ":"), allow_nan=False)
 
@@ -87,12 +102,22 @@ class State:
             self.db.execute("PRAGMA journal_mode=WAL")
             self.db.execute("PRAGMA synchronous=FULL")
             self.db.execute("PRAGMA foreign_keys=ON")
-            self.db.executescript("BEGIN IMMEDIATE;" + SCHEMA + "COMMIT;")
+            self.path = path
+            if self.db.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='agent_state'").fetchone() is None:
+                self.db.executescript("BEGIN IMMEDIATE;" + SCHEMA + "COMMIT;")
             with self.transaction():
-                self.db.execute("INSERT OR IGNORE INTO agent_state VALUES (1, ?, NULL, 1, NULL)", (str(installation_id),))
+                self.db.execute("INSERT OR IGNORE INTO agent_state VALUES (1, ?, NULL, ?, NULL)", (str(installation_id), SCHEMA_VERSION))
                 row = self.identity()
-                if row["installation_id"] != str(installation_id) or row["schema_version"] != 1:
+                if row["installation_id"] != str(installation_id) or row["schema_version"] not in (1, SCHEMA_VERSION):
                     raise ValueError("Local state installation or schema version mismatch")
+                if row["schema_version"] == 1:
+                    self.backup("before-v1")
+                    self.db.execute(RECONCILIATION_SCHEMA)
+                    self.db.execute("UPDATE agent_state SET schema_version=? WHERE singleton=1", (SCHEMA_VERSION,))
+                else:
+                    self.db.execute(RECONCILIATION_SCHEMA)
+                self.db.execute("CREATE TABLE IF NOT EXISTS local_health (singleton INTEGER PRIMARY KEY CHECK(singleton=1), code TEXT)")
+                self.db.execute("INSERT OR IGNORE INTO local_health VALUES (1, NULL)")
         except BaseException:
             self.db.close()
             raise
@@ -112,6 +137,54 @@ class State:
         except BaseException:
             self.db.rollback()
             raise
+
+    def backup(self, purpose: str) -> Path:
+        # Caller holds the journal write transaction; a separate reader copies the committed WAL snapshot.
+        fd, name = tempfile.mkstemp(prefix=f"{self.path.name}.{purpose}-", dir=self.path.parent)
+        os.close(fd)
+        target = Path(name)
+        try:
+            source = sqlite3.connect(self.path)
+            copy = sqlite3.connect(target)
+            try:
+                source.backup(copy)
+                if copy.execute("PRAGMA integrity_check").fetchone()[0] != "ok":
+                    raise ValueError("Local journal copy failed integrity check")
+            finally:
+                copy.close()
+                source.close()
+            with target.open("rb") as file:
+                os.fsync(file.fileno())
+            directory = os.open(target.parent, os.O_RDONLY | os.O_DIRECTORY)
+            try:
+                os.fsync(directory)
+            finally:
+                os.close(directory)
+            return target
+        except BaseException:
+            target.unlink(missing_ok=True)
+            raise
+
+    def reconcile_cursor(self, receipt_id: str | None, reason: str):
+        if not reason.strip():
+            raise ValueError("Operator reason required")
+        if receipt_id is not None:
+            receipt_id = str(UUID(receipt_id))
+        with self.transaction():
+            if self.active() is not None:
+                raise ValueError("Cannot change receipt cursor with open attempt")
+            self.backup("before-reconcile")
+            old = self.identity()["last_receipt_id"]
+            self.db.execute("INSERT INTO local_reconciliation(happened_at, old_receipt_id, new_receipt_id, reason) VALUES (?, ?, ?, ?)",
+                            (datetime.now(timezone.utc).isoformat(), old, receipt_id, reason))
+            self.db.execute("UPDATE agent_state SET last_receipt_id=? WHERE singleton=1", (receipt_id,))
+
+    def health(self) -> str | None:
+        return self.db.execute("SELECT code FROM local_health WHERE singleton=1").fetchone()[0]
+
+    def set_health(self, code: str | None):
+        with self.transaction():
+            self.db.execute("UPDATE local_health SET code=? WHERE singleton=1", (code,))
 
     def identity(self):
         return self.db.execute("SELECT * FROM agent_state WHERE singleton = 1").fetchone()

@@ -9,6 +9,8 @@ import os
 from pathlib import Path
 import re
 import ssl
+import sqlite3
+import stat
 import subprocess
 import threading
 import time
@@ -65,6 +67,7 @@ def poll_payload(config: Config, state: State, orca_version: str, *, ready: bool
         "disk_free_bytes": disk.free, "disk_total_bytes": disk.total, "observed_at": now(), "boot_id": boot_id(),
         "local_attempt_id": row["attempt_id"] if row else None, "local_state": row["state"] if row else None,
         "ready_for_assignment": ready and row is None, "last_receipt_id": identity["last_receipt_id"],
+        "health_code": state.health(),
     }
 
 
@@ -179,24 +182,50 @@ def record_stop_applied(state: State, row):
             "command_id": row["stop_command_id"], "no_active_process": True,
         })
 
+
+def read_marker(path: Path) -> dict | None:
+    try:
+        fd = os.open(path, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK)
+    except FileNotFoundError:
+        return None
+    with os.fdopen(fd, "r") as stream:
+        info = os.fstat(stream.fileno())
+        if not stat.S_ISREG(info.st_mode) or info.st_nlink != 1 or info.st_size > 65536:
+            raise InventoryError("Invalid protected marker file")
+        value = json.load(stream)
+    if not isinstance(value, dict):
+        raise InventoryError("Invalid protected marker payload")
+    return value
+
+
+def check_marker(row, marker):
+    if any(marker.get(key) != row[field] for key, field in (
+        ("attempt_id", "attempt_id"), ("authorization_id", "authorization_id"),
+        ("boot_id", "boot_id"), ("unit_name", "unit_name"),
+    )):
+        raise InventoryError("Marker differs from persisted launch identity")
+
+
 def supervise(state: State, client, row):
     attempt_id = row["attempt_id"]
     root = Path(row["local_work_root"])
     metadata = root / "metadata"
     active = unit_active(attempt_id)
+    launch = read_marker(metadata / "launch.json")
+    started = read_marker(metadata / "started.json")
+    for marker in (launch, started):
+        if marker is not None:
+            check_marker(row, marker)
+    if active and row["boot_id"] != boot_id():
+        raise InventoryError("Active unit belongs to a different boot")
     if active and row["stop_command_id"]:
         control("stop", attempt_id)
         active = unit_active(attempt_id)
-    stopped = metadata / "stop-applied.json"
-    started = metadata / "started.json"
-    if row["state"] == "launch_intent" and started.is_file():
-        marker = json.loads(started.read_text())
-        if marker["attempt_id"] != attempt_id or marker["authorization_id"] != row["authorization_id"]:
-            raise InventoryError("Start marker differs from authorized attempt")
-        state.add_event(attempt_id, "started", marker["started_at"],
-                        {key: marker[key] for key in ("authorization_id", "boot_id", "unit_name", "started_at")}, state="running")
-    if not active and stopped.is_file():
-        proof = json.loads(stopped.read_text())
+    if row["state"] == "launch_intent" and started is not None:
+        state.add_event(attempt_id, "started", started["started_at"],
+                        {key: started[key] for key in ("authorization_id", "boot_id", "unit_name", "started_at")}, state="running")
+    proof = read_marker(metadata / "stop-applied.json")
+    if not active and proof is not None:
         if proof != {"attempt_id": attempt_id, "command_id": row["stop_command_id"], "no_active_process": True}:
             raise InventoryError("Stop proof differs from requested command")
         record_stop_applied(state, row)
@@ -211,9 +240,13 @@ def supervise(state: State, client, row):
         # Recheck after log transfer. No automatic restart of a launch-intent UUID.
         if unit_active(attempt_id):
             return
-        marker = metadata / "terminal.json"
-        if marker.is_file():
-            payload = json.loads(marker.read_text())
+        marker = read_marker(metadata / "terminal.json")
+        if marker is not None:
+            if "attempt_id" in marker:
+                check_marker(row, marker)
+            elif launch is None and marker.get("reason") != "launch_error":
+                raise InventoryError("Legacy terminal marker lacks verified launch identity")
+            payload = marker
         else:
             payload = {"reason": "external_interruption", "process_finished_at": now(),
                        "diagnostics": [{"code": "missing_terminal_marker", "message": "No active attempt unit"}]}
@@ -276,6 +309,7 @@ def deliver(state: State, client, row):
 def processing(config_path: Path, config: Config, stop: threading.Event):
     # Independent connection and HTTP client. All process state is durable in SQLite.
     with State(config.data_root / "state.sqlite3", config.installation_id) as state:
+        delay = 2
         while not stop.is_set():
             try:
                 current = reload_config(config_path, config)
@@ -297,7 +331,11 @@ def processing(config_path: Path, config: Config, stop: threading.Event):
                                 else:
                                     raise
                     elif row["state"] in ("launch_intent", "running"):
-                        supervise(state, client, row)
+                        try:
+                            supervise(state, client, row)
+                        except (InventoryError, ValueError, RuntimeError, OSError):
+                            report_problem(client, state, row["attempt_id"], "process_state_unknown", "Cannot verify protected marker or process state")
+                            raise
                     elif row["state"] == "uploading":
                         # Finalize replay after a lost response is safe; retrieve existing receipt first.
                         response = client.get(f"/attempts/{row['attempt_id']}/receipt")
@@ -314,9 +352,23 @@ def processing(config_path: Path, config: Config, stop: threading.Event):
                         cleanup(row["attempt_id"], Path(row["local_work_root"]), assignment["main_input_path"],
                                 json.loads(row["result_manifest"]), json.loads(row["receipt_payload"]))
                         state.close_attempt(row["attempt_id"])
-            except (httpx.HTTPError, RuntimeError, OSError, ValueError, subprocess.SubprocessError) as exc:
+                    if state.health() is not None:
+                        state.set_health(None)
+                delay = 2
+            except (httpx.HTTPError, RuntimeError, OSError, ValueError, sqlite3.Error, subprocess.SubprocessError) as exc:
                 logger.warning("Attempt processing deferred (%s)", type(exc).__name__)
-            stop.wait(2)
+                if isinstance(exc, (OSError, sqlite3.Error)):
+                    code = "local_io_error"
+                elif isinstance(exc, httpx.HTTPError):
+                    code = "server_exchange_deferred"
+                else:
+                    code = "attempt_processing_deferred"
+                try:
+                    state.set_health(code)
+                except (OSError, sqlite3.Error):
+                    logger.warning("Cannot persist local diagnostic")
+                delay = min(30, delay * 2)
+            stop.wait(delay)
 
 
 def run(config_path: Path):
@@ -334,6 +386,7 @@ def run(config_path: Path):
             current = config
             executable = None
             orca_version = None
+            delay = config.poll_seconds
             while True:
                 try:
                     current = reload_config(config_path, config)
@@ -352,10 +405,11 @@ def run(config_path: Path):
                         local = state.attempt(command["attempt_id"])
                         if local is not None:
                             state.set_fields(local["attempt_id"], stop_command_id=command["command_id"])
-
-                except (httpx.HTTPError, RuntimeError, OSError, ValueError, subprocess.SubprocessError) as exc:
+                    delay = current.poll_seconds
+                except (httpx.HTTPError, RuntimeError, OSError, ValueError, sqlite3.Error, subprocess.SubprocessError) as exc:
                     logger.warning("Agent poll deferred (%s)", type(exc).__name__)
-                time.sleep(current.poll_seconds)
+                    delay = min(60, max(current.poll_seconds, delay * 2))
+                time.sleep(delay)
     finally:
         stop.set()
         thread.join(timeout=35)

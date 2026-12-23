@@ -22,7 +22,9 @@ def test_stop_confirmation_and_natural_completion(tmp_path, monkeypatch, reason,
     metadata.mkdir(parents=True)
     with State(tmp_path / 'state.sqlite3', uuid4()) as state:
         row = attempt(state, root)
-        state.set_fields(row['attempt_id'], state='running')
+        state.set_fields(row['attempt_id'], state='running', boot_id='test-boot', unit_name=protocol.unit_name(row['attempt_id']))
+        row = state.active()
+        monkeypatch.setattr(protocol, 'boot_id', lambda: 'test-boot')
         active = True
         calls = []
 
@@ -34,7 +36,8 @@ def test_stop_confirmation_and_natural_completion(tmp_path, monkeypatch, reason,
             (metadata / 'stop-applied.json').write_text(json.dumps({
                 'attempt_id': attempt_id, 'command_id': row['stop_command_id'], 'no_active_process': True,
             }))
-            (metadata / 'terminal.json').write_text(json.dumps({'reason': reason, 'exit_code': 0 if reason == 'exited' else None}))
+            (metadata / 'terminal.json').write_text(json.dumps({**{field: row[field] for field in ('attempt_id', 'authorization_id', 'boot_id', 'unit_name')},
+                                                                'reason': reason, 'exit_code': 0 if reason == 'exited' else None}))
 
         monkeypatch.setattr(protocol, 'unit_active', lambda _: active)
         monkeypatch.setattr(protocol, 'control', control)

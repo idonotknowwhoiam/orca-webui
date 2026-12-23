@@ -227,7 +227,7 @@ def execute(attempt_id: str):
         code = child.wait()
         os.fsync(stdout.fileno())
         os.fsync(stderr.fileno())
-    write_marker(meta / "terminal.json", {"reason": "exited" if code >= 0 else "external_interruption",
+    write_marker(meta / "terminal.json", {**marker, "reason": "exited" if code >= 0 else "external_interruption",
                  "exit_code": code if code >= 0 else None, "signal": -code if code < 0 else None,
                  "process_finished_at": now()})
     return 0 if code == 0 else 1
@@ -237,7 +237,10 @@ def post(attempt_id: str):
     root = attempt_root(attempt_id)
     meta = root / "metadata"
     if not (meta / "terminal.json").exists():
-        write_marker(meta / "terminal.json", {"reason": "launch_error" if not (meta / "launch.json").exists() else "external_interruption",
+        row = read_attempt(attempt_id)
+        write_marker(meta / "terminal.json", {"attempt_id": attempt_id, "authorization_id": row["authorization_id"],
+                     "boot_id": row["boot_id"], "unit_name": row["unit_name"],
+                     "reason": "launch_error" if not (meta / "launch.json").exists() else "external_interruption",
                      "exit_code": None, "signal": None, "process_finished_at": now()})
     account = pwd.getpwnam(AGENT_USER)
     switch_work_owner(root / "work", account.pw_uid, account.pw_gid)
