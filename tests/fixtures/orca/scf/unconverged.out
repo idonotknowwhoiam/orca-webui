@@ -1,0 +1,10 @@
+                         Program Version 6.1.0
+----------------
+SCF ITERATIONS
+----------------
+ ITER       Energy (Eh)           Delta-E
+    1      -75.0000000000        0.0000000000
+    2      -74.9000000000        0.1000000000
+               *** SCF NOT CONVERGED ***
+FINAL SINGLE POINT ENERGY     -74.9000000000
+****ORCA TERMINATED NORMALLY****

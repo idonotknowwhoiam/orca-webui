@@ -1,0 +1,28 @@
+[server]
+public_origin = "https://orca.example.org"
+file_root = "/var/lib/orca-server/files"
+session_ttl_seconds = 43200
+
+[database]
+host = "db"
+port = 5432
+name = "orca"
+user = "orca"
+password_file = "/run/secrets/db_password"
+
+# Replace placeholders via python -m orca_server.config hash-password/hash-token.
+[[users]]
+username = "researcher-one"
+password_hash = "REPLACE_WITH_ARGON2ID_HASH"
+
+[[users]]
+username = "researcher-two"
+password_hash = "REPLACE_WITH_ARGON2ID_HASH"
+
+[[computers]]
+name = "computer-one"
+token_hash = "REPLACE_WITH_SHA256_HASH"
+
+[[computers]]
+name = "computer-two"
+token_hash = "REPLACE_WITH_SHA256_HASH"

@@ -1,0 +1,45 @@
+# Local credentials and deployment configuration
+.env*
+!.env.example
+!*.env.example
+deploy/config.toml
+deploy/secrets/
+deploy/restore-test.env
+agent.toml
+*.pem
+*.key
+
+# Python and local databases
+.venv/
+venv/
+__pycache__/
+*.pyc
+*.egg-info/
+.pytest_cache/
+.ruff_cache/
+*.sqlite*
+*.db
+*.db-wal
+*.db-shm
+
+# Frontend/build/test outputs
+node_modules/
+dist/
+build/
+coverage/
+playwright-report/
+test-results/
+*.log
+
+# Local persistent storage
+volumes/
+local-data/
+backups/
+
+# Editors and OS
+.DS_Store
+Thumbs.db
+*.tmp
+*.swp
+.vscode/
+.idea/
