@@ -1,0 +1,102 @@
+from typing import Literal
+from uuid import UUID
+
+from fastapi import APIRouter, Depends, Query, Request
+from pydantic import BaseModel, Field, model_validator
+from sqlalchemy import select
+
+from orca_server.auth.dependencies import browser_user
+from orca_server.db import queue_lock
+from orca_server.files.storage import Storage
+from orca_server.jobs.drafts import create_job, get_job, job_info, patch_job, require_draft
+from orca_server.jobs.queue import submit
+from orca_server.models.identity import User
+from orca_server.models.jobs import Job, TERMINAL_STATES, WAITING_STATES
+
+router = APIRouter(tags=["jobs"])
+
+
+class NewJob(BaseModel):
+    project_id: UUID
+    title: str = Field(min_length=1, max_length=256, pattern=r"\S")
+
+
+class Revision(BaseModel):
+    revision: int = Field(ge=0, le=2**63-1)
+
+
+class DraftPatch(Revision):
+    title: str | None = Field(default=None, min_length=1, max_length=256, pattern=r"\S")
+    computer_id: UUID | None = None
+    main_input_path: str | None = None
+
+    @model_validator(mode="after")
+    def title_required_if_given(self):
+        if "title" in self.model_fields_set and self.title is None:
+            raise ValueError("title cannot be null")
+        return self
+
+
+class SubmitJob(Revision):
+    computer_id: UUID
+
+
+@router.post("/jobs", status_code=201)
+def add_job(data: NewJob, request: Request, user: User = Depends(browser_user)):
+    with request.app.state.sessions.begin() as db:
+        return job_info(db, create_job(db, user, data.project_id, data.title.strip()))
+
+
+@router.get("/jobs")
+def list_jobs(
+    request: Request, cursor: UUID | None = None, limit: int = Query(50, ge=1, le=200),
+    project_id: UUID | None = None, search: str | None = None, state: str | None = None,
+    computer_id: UUID | None = None, view: Literal["all", "queue", "active", "completed", "archived"] = "all",
+    _user: User = Depends(browser_user),
+):
+    query = select(Job).order_by(Job.id).limit(limit + 1)
+    if cursor:
+        query = query.where(Job.id > cursor)
+    if project_id:
+        query = query.where(Job.project_id == project_id)
+    if computer_id:
+        query = query.where(Job.computer_id == computer_id)
+    if search:
+        query = query.where(Job.title.icontains(search, autoescape=True))
+    if state:
+        query = query.where(Job.state == state)
+    query = query.where(Job.archived_at.is_not(None) if view == "archived" else Job.archived_at.is_(None))
+    states = {
+        "queue": WAITING_STATES, "active": ("preparing", "running", "transferring_results"),
+        "completed": TERMINAL_STATES,
+    }
+    if view in states:
+        query = query.where(Job.state.in_(states[view]))
+    with request.app.state.sessions.begin() as db:
+        jobs = db.scalars(query).all()
+        return {"items": [job_info(db, job) for job in jobs[:limit]],
+                "next_cursor": jobs[limit - 1].id if len(jobs) > limit else None}
+
+
+@router.get("/jobs/{job_id}")
+def job_detail(job_id: UUID, request: Request, _user: User = Depends(browser_user)):
+    with request.app.state.sessions.begin() as db:
+        return job_info(db, get_job(db, job_id))
+
+
+@router.patch("/jobs/{job_id}/draft")
+def update_draft(job_id: UUID, data: DraftPatch, request: Request, user: User = Depends(browser_user)):
+    with request.app.state.sessions.begin() as db:
+        job = get_job(db, job_id, lock=True)
+        require_draft(job, data.revision)
+        patch_job(db, job, user, data.model_dump(exclude_unset=True, exclude={"revision"}))
+        return job_info(db, job)
+
+
+@router.post("/jobs/{job_id}/submit")
+def submit_job(job_id: UUID, data: SubmitJob, request: Request, user: User = Depends(browser_user)):
+    with request.app.state.sessions.begin() as db:
+        queue_lock(db)
+        job = get_job(db, job_id, lock=True)
+        submit(db, Storage(request.app.state.settings.server.file_root), job, user, data.revision, data.computer_id)
+        return job_info(db, job)

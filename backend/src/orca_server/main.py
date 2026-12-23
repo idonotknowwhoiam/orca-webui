@@ -8,7 +8,7 @@ from fastapi.responses import FileResponse
 from fastapi.staticfiles import StaticFiles
 from sqlalchemy.exc import SQLAlchemyError
 
-from orca_server.api import health, session
+from orca_server.api import health, session, projects, jobs, input
 from orca_server.api.errors import error_response, register_errors
 from orca_server.auth.identity import sync_identities
 from orca_server.config import ConfigError, Settings, load_settings
@@ -41,6 +41,9 @@ def create_app(settings: Settings | None = None, static_root: Path | None = None
     register_errors(app)
     app.include_router(health.router, prefix="/api/v1")
     app.include_router(session.router, prefix="/api/v1")
+    app.include_router(projects.router, prefix="/api/v1")
+    app.include_router(jobs.router, prefix="/api/v1")
+    app.include_router(input.router, prefix="/api/v1")
     root = (static_root or Path(os.environ.get("ORCA_STATIC_ROOT", "frontend/dist"))).resolve()
     if (root / "assets").is_dir():
         app.mount("/assets", StaticFiles(directory=root / "assets"), name="assets")

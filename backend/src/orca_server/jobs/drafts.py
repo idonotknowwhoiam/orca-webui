@@ -1,0 +1,128 @@
+from uuid import UUID
+
+from sqlalchemy import select, func
+from sqlalchemy.orm import Session
+
+from orca_server.api.errors import ApiError
+from orca_server.db import utcnow
+from orca_server.files.manifests import entries, entry_info
+from orca_server.files.paths import PathError, canonical_path
+from orca_server.jobs.audit import audit
+from orca_server.models.identity import Computer, User
+from orca_server.models.jobs import Job, Project, Manifest
+from orca_server.models.storage import FileTransfer
+
+
+def get_project(db: Session, project_id: UUID) -> Project:
+    project = db.get(Project, project_id)
+    if project is None:
+        raise ApiError(404, "project_not_found", "Project not found")
+    return project
+
+
+def get_job(db: Session, job_id: UUID, lock=False) -> Job:
+    job = db.get(Job, job_id, with_for_update=lock)
+    if job is None:
+        raise ApiError(404, "job_not_found", "Job not found")
+    return job
+
+
+def require_draft(job: Job, revision: int | None = None) -> None:
+    if job.state != "draft" or (revision is not None and job.revision != revision):
+        raise ApiError(409, "job_conflict", "Job is frozen or its revision changed", {"revision": job.revision, "state": job.state})
+
+
+def touch_job(job: Job) -> None:
+    job.revision += 1
+    job.updated_at = utcnow()
+
+
+def create_project(db: Session, user: User, name: str, description: str | None) -> Project:
+    project = Project(name=name, description=description, created_by=user.id)
+    db.add(project)
+    db.flush()
+    audit(db, user.id, "project", project.id, "create")
+    return project
+
+
+def create_job(db: Session, user: User, project_id: UUID, title: str) -> Job:
+    get_project(db, project_id)
+    job = Job(project_id=project_id, author_id=user.id, title=title)
+    db.add(job)
+    db.flush()
+    manifest = Manifest(kind="draft", job_id=job.id)
+    db.add(manifest)
+    db.flush()
+    job.draft_manifest_id = manifest.id
+    audit(db, user.id, "job", job.id, "create")
+    return job
+
+
+def validate_computer(db: Session, computer_id: UUID) -> Computer:
+    computer = db.get(Computer, computer_id)
+    if computer is None or not computer.active:
+        raise ApiError(422, "invalid_computer", "Select a registered, enabled computer")
+    return computer
+
+
+def checked_path(path: str) -> str:
+    try:
+        return canonical_path(path)
+    except PathError as exc:
+        raise ApiError(403, "unsafe_path", str(exc)) from None
+
+
+def patch_job(db: Session, job: Job, actor: User, updates: dict) -> None:
+    for key, value in updates.items():
+        if key == "computer_id" and value is not None:
+            validate_computer(db, value)
+        if key == "main_input_path" and value is not None:
+            checked_path(value)
+            if not value.lower().endswith(".inp") or value not in {entry.relative_path for entry, _ in entries(db, job.draft_manifest_id)}:
+                raise ApiError(422, "invalid_input", "Select an existing .inp file")
+        setattr(job, key, value)
+    touch_job(job)
+    audit(db, actor.id, "job", job.id, "edit_draft", fields=list(updates))
+
+
+def pending_transfers(db: Session, job_id: UUID):
+    return db.scalars(select(FileTransfer).where(
+        FileTransfer.owner_kind == "draft", FileTransfer.owner_uuid == job_id,
+        FileTransfer.state != "abandoned", FileTransfer.published_revision.is_(None),
+    ).order_by(FileTransfer.created_at)).all()
+
+
+def project_info(db: Session, project: Project) -> dict:
+    return {
+        "id": project.id, "name": project.name, "description": project.description,
+        "created_by": project.created_by, "created_at": project.created_at,
+        "job_count": db.scalar(select(func.count()).select_from(Job).where(Job.project_id == project.id)),
+    }
+
+
+def job_info(db: Session, job: Job) -> dict:
+    project = get_project(db, job.project_id)
+    author = db.get(User, job.author_id)
+    return {
+        "id": job.id, "title": job.title, "project_id": job.project_id,
+        "project_name": project.name, "author": {"id": author.id, "username": author.username},
+        "created_at": job.created_at, "updated_at": job.updated_at,
+        "state": job.state, "revision": job.revision, "computer_id": job.computer_id,
+        "queue_position": job.queue_position, "archived_at": job.archived_at,
+        "latest_attempt_id": job.latest_attempt_id, "main_input_path": job.main_input_path,
+        "draft_manifest_id": job.draft_manifest_id, "frozen_manifest_id": job.frozen_manifest_id,
+        "prepared_manifest_id": job.prepared_manifest_id, "dependencies": [], "attempts": [],
+        "stop_pending": False, "block_reason": None,
+    }
+
+
+def input_info(db: Session, job: Job) -> dict:
+    from orca_server.files.transfers import transfer_info
+
+    return {
+        "revision": job.revision, "main_input_path": job.main_input_path, "frozen": job.state != "draft",
+        "uploaded_entries": [entry_info(entry, blob) for entry, blob in entries(db, job.frozen_manifest_id or job.draft_manifest_id)],
+        "prepared_entries": [entry_info(entry, blob) for entry, blob in entries(db, job.prepared_manifest_id)] if job.prepared_manifest_id else None,
+        "dependencies": [],
+        "pending_transfers": [transfer_info(transfer) for transfer in pending_transfers(db, job.id)],
+    }
