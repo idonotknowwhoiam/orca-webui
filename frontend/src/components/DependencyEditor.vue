@@ -57,10 +57,19 @@ async function save() {
       </div>
     </template>
     <template v-else>
+      <p v-if="rows.length" id="dependency-target-help" class="muted">
+        Имя без папки помещает файл рядом с основным .inp. Путь к другой папке укажите относительно папки основного .inp.
+      </p>
       <div v-for="(item, index) in rows" :key="index" class="dependency-row">
         <div class="field-form"><label :for="`source-${index}`">Исходный расчёт</label><Select :input-id="`source-${index}`" v-model="item.source_job_id" :options="options" option-label="label" option-value="id" filter placeholder="Выберите расчёт" aria-label="Исходный расчёт" :disabled="disabled || busy" @change="dirty = true" /></div>
-        <div class="field-form"><label :for="`source-path-${index}`">Выходной файл</label><InputText :id="`source-path-${index}`" v-model="item.source_path" placeholder="result.xyz" :disabled="disabled || busy" @input="dirty = true" /></div>
-        <div class="field-form"><label :for="`target-path-${index}`">Путь от основного .inp</label><InputText :id="`target-path-${index}`" v-model="item.target_path" placeholder="geometry.xyz" :disabled="disabled || busy" @input="dirty = true" /></div>
+        <div class="field-form">
+          <label :for="`source-path-${index}`">Файл из результатов исходного расчёта</label>
+          <InputText :id="`source-path-${index}`" v-model="item.source_path" placeholder="results/geometry.xyz" :disabled="disabled || busy" @input="dirty = true" />
+        </div>
+        <div class="field-form">
+          <label :for="`target-path-${index}`">Имя или путь в текущем расчёте</label>
+          <InputText :id="`target-path-${index}`" v-model="item.target_path" placeholder="start.xyz" aria-describedby="dependency-target-help" :disabled="disabled || busy" @input="dirty = true" />
+        </div>
         <Button label="Убрать" severity="danger" text :disabled="disabled || busy" @click="remove(index)" />
       </div>
       <Button v-if="dirty" label="Сохранить зависимости" :loading="busy" :disabled="disabled || rows.some(item => !item.source_job_id || !item.source_path.trim() || !item.target_path.trim())" @click="save" />

@@ -19,11 +19,16 @@ test('draft dependency editor saves relative target and rejects collision', asyn
   await page.getByRole('button', { name: 'Добавить зависимость' }).click()
   await page.getByRole('combobox', { name: 'Исходный расчёт' }).click()
   await page.getByRole('option', { name: `${project.name} / Source geometry`, exact: true }).click()
-  await page.getByLabel('Выходной файл').fill('geometry.xyz')
-  await page.getByLabel('Путь от основного .inp').fill('main.inp')
+  await page.getByLabel('Файл из результатов исходного расчёта').fill('results/geometry.xyz')
+  await page.getByLabel('Имя или путь в текущем расчёте').fill('main.inp')
   await page.getByRole('button', { name: 'Сохранить зависимости' }).click()
   await expect(page.getByRole('alert')).toBeVisible()
-  await page.getByLabel('Путь от основного .inp').fill('alias.xyz')
+  await page.getByLabel('Имя или путь в текущем расчёте').fill('alias.xyz')
   await page.getByRole('button', { name: 'Сохранить зависимости' }).click()
-  await expect.poll(async () => (await (await page.request.get(`/api/v1/jobs/${target.id}`)).json()).dependencies[0]?.source_job_id).toBe(source.id)
+  await expect.poll(async () => (await (await page.request.get(`/api/v1/jobs/${target.id}`)).json()).dependencies[0]).toMatchObject({
+    source_job_id: source.id,
+    source_path: 'results/geometry.xyz',
+    target_path: 'alias.xyz',
+    canonical_target_path: 'alias.xyz',
+  })
 })
