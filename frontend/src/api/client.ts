@@ -1,7 +1,7 @@
 import { shallowRef } from 'vue'
 
 export interface SessionInfo {
-  user: { id: string; username: string }
+  user: { id: string; username: string; can_enroll_agents?: boolean }
   csrf_token: string
   expires_at: string
 }

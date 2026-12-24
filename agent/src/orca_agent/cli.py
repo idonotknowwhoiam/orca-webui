@@ -10,6 +10,7 @@ from uuid import UUID
 import httpx
 
 from orca_agent.config import configure, load_config
+from orca_agent.enrollment import EnrollmentError, enroll
 from orca_agent.protocol import detect_version, make_client, poll_payload, run, send
 from orca_agent.runner import boot_id, systemctl, unit_active
 from orca_agent.state import State
@@ -75,6 +76,9 @@ def main() -> None:
     configure_command = commands.add_parser("configure")
     configure_command.add_argument("--config", type=Path, default=DEFAULT_CONFIG)
     configure_command.add_argument("--ca-file", type=Path)
+    enroll_command = commands.add_parser("enroll")
+    enroll_command.add_argument("--config", type=Path, default=DEFAULT_CONFIG)
+    enroll_command.add_argument("--ca-file", type=Path)
     for name in ("check", "run", "status"):
         commands.add_parser(name).add_argument("--config", type=Path, default=DEFAULT_CONFIG)
     command = commands.add_parser("reconcile")
@@ -89,6 +93,9 @@ def main() -> None:
     try:
         if args.command == "configure":
             configure(args.config, args.ca_file)
+            return
+        if args.command == "enroll":
+            enroll(args.config, args.ca_file)
             return
         config = load_config(args.config)
         if args.command == "run":
@@ -108,6 +115,9 @@ def main() -> None:
                 result = send(client, "POST", "/poll", poll_payload(config, state, orca_version, ready=False))
                 state.register(result["computer_id"])
                 print(f"Registered computer {result['computer_id']}; ORCA {orca_version}")
+    except EnrollmentError as exc:
+        print(f"Agent enrollment failed: {exc}", file=sys.stderr)
+        sys.exit(1)
     except (ValueError, RuntimeError, OSError, httpx.HTTPError, subprocess.SubprocessError) as exc:
         print(f"Agent command failed ({type(exc).__name__})", file=sys.stderr)
         sys.exit(1)

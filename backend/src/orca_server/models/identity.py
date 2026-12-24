@@ -46,6 +46,7 @@ class Computer(Base):
     id: Mapped[UUID] = mapped_column(Uuid, primary_key=True, default=uuid4)
     name: Mapped[str] = mapped_column(String(128), unique=True)
     token_hash: Mapped[str] = mapped_column(String(64), unique=True)
+    enrolled: Mapped[bool] = mapped_column(Boolean, default=False, server_default=text("false"))
     active: Mapped[bool] = mapped_column(Boolean, default=True, server_default=text("true"))
     installation_id: Mapped[UUID | None] = mapped_column(Uuid)
     last_seen_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
@@ -63,3 +64,12 @@ class Computer(Base):
     queue_revision: Mapped[int] = mapped_column(BigInteger, default=0, server_default=text("0"))
     reconciliation_required: Mapped[bool] = mapped_column(Boolean, default=False, server_default=text("false"))
     reconciliation_reason: Mapped[str | None] = mapped_column(Text)
+
+
+class AgentEnrollment(Base):
+    __tablename__ = "agent_enrollments"
+
+    name: Mapped[str] = mapped_column(String(128), primary_key=True)
+    code_hash: Mapped[str] = mapped_column(String(64), unique=True)
+    expires_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
+    created_by: Mapped[UUID] = mapped_column(ForeignKey("users.id"))

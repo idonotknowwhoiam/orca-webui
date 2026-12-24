@@ -32,6 +32,8 @@ def sync_identities(db: DbSession, settings: Settings) -> None:
     configured_computers = {item.name: item for item in settings.computers}
     for computer in db.scalars(select(Computer).with_for_update()):
         config = configured_computers.pop(computer.name, None)
+        if computer.enrolled:
+            continue
         computer.active = config is not None
         if config is not None:
             computer.token_hash = config.token_hash.get_secret_value()

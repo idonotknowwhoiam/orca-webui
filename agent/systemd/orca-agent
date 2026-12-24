@@ -11,9 +11,9 @@ setup)
         read -r -p 'CA certificate path for internal HTTPS (blank for public HTTPS): ' ca
         if [[ -n "$ca" ]]; then
             install -m 0644 -- "$ca" /etc/orca-agent/server-ca.crt
-            "${agent[@]}" configure --ca-file /etc/orca-agent/server-ca.crt
+            "${agent[@]}" enroll --ca-file /etc/orca-agent/server-ca.crt
         else
-            "${agent[@]}" configure
+            "${agent[@]}" enroll
         fi
     fi
     "${agent[@]}" check

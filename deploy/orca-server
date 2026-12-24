@@ -58,9 +58,15 @@ def configure():
         entry["source"] for entry in services["app"]["volumes"] if entry["target"] == "/run/orca/config.toml"
     ))
     password_path = Path(model["secrets"]["db_password"]["file"])
+    if config_path.exists() and not config_path.is_file():
+        raise ValueError(f"Compose config path must be a file: {config_path}")
     if not password_path.exists():
         volume_name = model["volumes"]["db"]["name"]
-        if subprocess.run(["docker", "volume", "inspect", volume_name], capture_output=True).returncode == 0:
+        volumes = subprocess.run(
+            ["docker", "volume", "ls", "--quiet", "--filter", f"name={volume_name}"],
+            check=True, text=True, capture_output=True,
+        ).stdout.splitlines()
+        if volume_name in volumes:
             raise ValueError("Restore the database secret for the existing volume before running setup")
         write_new(password_path, secrets.token_hex(32) + "\n")
 
@@ -72,14 +78,16 @@ def configure():
         if not password or password != getpass("Repeat WebUI password: "):
             raise ValueError("Passwords must be nonempty and match")
         compose("build", "app")
-        password_hash = compose(
-            "run", "--rm", "--no-deps", "-T", "--entrypoint", "python", "app", "-c",
-            "import sys; from pwdlib import PasswordHash; print(PasswordHash.recommended().hash(sys.stdin.read()))",
-            input=password, text=True, stdout=subprocess.PIPE,
+        image = services["app"].get("image") or f"{model['name']}-app"
+        password_hash = subprocess.run(
+            ["docker", "run", "--rm", "-i", "--network", "none", "--entrypoint", "python", image, "-c",
+             "import sys; from pwdlib import PasswordHash; print(PasswordHash.recommended().hash(sys.stdin.read()))"],
+            check=True, input=password, text=True, stdout=subprocess.PIPE,
         ).stdout.strip()
         write_new(config_path, (
             '[server]\nfile_root = "/var/lib/orca-server/files"\n\n[[users]]\n'
             f"username = {json.dumps(username, ensure_ascii=False)}\npassword_hash = {json.dumps(password_hash)}\n"
+            "can_enroll_agents = true\n"
         ))
     compose("up", "-d", "--build", "--wait")
     print(f"WebUI: https://{host}")

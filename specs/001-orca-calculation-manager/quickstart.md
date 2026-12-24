@@ -20,7 +20,7 @@ sudo ./setup server
 sudo orca-server status
 ```
 
-Для нового стенда мастер запросит адрес и учётную запись WebUI, создаст секрет PostgreSQL и запустит Compose. При повторном запуске он использует существующие настройки. Для внутренней CA экспортируйте корневой сертификат командой `sudo orca-server ca > orca-caddy-root.crt`. Доступны `orca-server logs`, `orca-server restart` и `orca-server admin` для команд оператора.
+Для нового стенда мастер запросит адрес и учётную запись WebUI, создаст секрет PostgreSQL и запустит Compose. При повторном запуске он использует существующие настройки. Для внутренней CA экспортируйте корневой сертификат командой `sudo orca-server ca > orca-caddy-root.crt`. Доступны `orca-server logs`, `orca-server restart` и `orca-server admin` для команд оператора. При обновлении существующего сервера добавьте `can_enroll_agents = true` в запись `[[users]]` оператора в `deploy/config.toml`, затем запустите `sudo ./setup server`.
 
 ### Ручная настройка
 
@@ -55,11 +55,11 @@ npm --prefix frontend ci
 npm --prefix frontend run dev
 ```
 
-Запуск backend в dev использует конкретную тестовую PostgreSQL, конфигурацию и переменные из примера. Vite proxy направляет /api на backend, в production статическая сборка входит в app образ.
+Для локального запуска backend вне Compose укажите тестовый `ORCA_DATABASE_URL`, `server.public_origin` и отдельный каталог файлов. Vite проксирует запросы к `/api` на backend. В production статическая сборка входит в образ приложения.
 
 ## 3. Установить и зарегистрировать агентов
 
-Из распакованного проекта на вычислительном узле запустите `sudo ./setup agent`. Мастер подготовит Python 3.13 и агент, запросит адрес сервера, учётные данные узла, путь ORCA, MPI и лимиты. Для внутренней CA передайте мастеру путь к скопированному по SSH корневому сертификату. После установки доступны `sudo orca-agent status`, `sudo orca-agent check`, `sudo orca-agent logs` и команды `start`, `stop`, `restart`.
+Установите ORCA и совместимый MPI на вычислительном узле. В WebUI откройте **Компьютеры → Добавить узел** и создайте код на 10 минут. Из распакованного проекта на узле запустите `sudo ./setup agent`. Мастер подготовит Python 3.13 и агент, запросит адрес сервера, путь ORCA, MPI, лимиты и код. Для внутренней CA передайте мастеру путь к скопированному по SSH корневому сертификату. Повторный запуск мастера обновляет установленный агент с прежней регистрацией. После установки доступны `sudo orca-agent status`, `sudo orca-agent check`, `sudo orca-agent logs` и команды `start`, `stop`, `restart`.
 
 ### Ручная настройка
 

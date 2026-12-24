@@ -5,7 +5,6 @@ from alembic import command
 from sqlalchemy import inspect, select, text
 from sqlalchemy.exc import IntegrityError
 
-from orca_server.auth.identity import sync_identities
 from orca_server.db import alembic_config, create_db_engine, session_factory
 from orca_server.models.attempts import Attempt
 from orca_server.models.identity import Computer, User
@@ -19,7 +18,14 @@ def test_upgrade_preserves_identities_and_enforces_reservations(settings):
     sessions = session_factory(engine)
     try:
         with sessions.begin() as db:
-            sync_identities(db, settings)
+            db.add_all(User(username=user.username, password_hash=user.password_hash.get_secret_value())
+                       for user in settings.users)
+            for computer in settings.computers:
+                # Seed revision 0001 using its columns, independently of the current ORM.
+                db.execute(
+                    text("INSERT INTO computers (id, name, token_hash) VALUES (:id, :name, :token_hash)"),
+                    {"id": uuid4(), "name": computer.name, "token_hash": computer.token_hash.get_secret_value()},
+                )
             user_ids = list(db.scalars(select(User.id).order_by(User.username)))
             computer_ids = list(db.scalars(select(Computer.id).order_by(Computer.name)))
         command.upgrade(config, "head")

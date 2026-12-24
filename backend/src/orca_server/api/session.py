@@ -25,6 +25,7 @@ class Login(BaseModel):
 class PublicUser(BaseModel):
     id: UUID
     username: str
+    can_enroll_agents: bool
 
 
 class SessionInfo(BaseModel):
@@ -33,9 +34,9 @@ class SessionInfo(BaseModel):
     expires_at: datetime
 
 
-def session_info(user: User, session: Session) -> SessionInfo:
+def session_info(user: User, session: Session, can_enroll_agents: bool) -> SessionInfo:
     return SessionInfo(
-        user=PublicUser(id=user.id, username=user.username),
+        user=PublicUser(id=user.id, username=user.username, can_enroll_agents=can_enroll_agents),
         csrf_token=session.csrf_token,
         expires_at=session.expires_at,
     )
@@ -73,7 +74,7 @@ def login(data: Login, request: Request, response: Response) -> SessionInfo:
             raise ApiError(401, "invalid_credentials", "Invalid username or password")
         db.execute(delete(Session).where(Session.expires_at <= utcnow()))
         token, session = create_session(db, user, settings.session_ttl_seconds)
-        info = session_info(user, session)
+        info = session_info(user, session, request.app.state.settings.can_enroll_agents(user.username))
     response.set_cookie(
         SESSION_COOKIE, token, max_age=settings.session_ttl_seconds,
         httponly=True, secure=settings.public_origin.startswith("https:"), samesite="lax", path="/",
@@ -83,9 +84,10 @@ def login(data: Login, request: Request, response: Response) -> SessionInfo:
 
 
 @router.get("/session", response_model=SessionInfo)
-def current_session(response: Response, identity: BrowserIdentity = Depends(browser_identity)) -> SessionInfo:
+def current_session(request: Request, response: Response, identity: BrowserIdentity = Depends(browser_identity)) -> SessionInfo:
     response.headers["Cache-Control"] = "no-store"
-    return session_info(identity.user, identity.session)
+    return session_info(identity.user, identity.session,
+                        request.app.state.settings.can_enroll_agents(identity.user.username))
 
 
 @router.delete("/session", status_code=204)

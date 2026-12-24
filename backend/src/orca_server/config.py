@@ -97,6 +97,7 @@ class DatabaseSettings(ConfigModel):
 class UserSettings(ConfigModel):
     username: str = Field(min_length=1, max_length=128)
     password_hash: SecretStr
+    can_enroll_agents: bool = False
 
     @field_validator("password_hash")
     @classmethod
@@ -128,6 +129,9 @@ class Settings(ConfigModel):
     database: DatabaseSettings
     users: tuple[UserSettings, ...]
     computers: tuple[ComputerSettings, ...] = ()
+
+    def can_enroll_agents(self, username: str) -> bool:
+        return any(user.username == username and user.can_enroll_agents for user in self.users)
 
     @model_validator(mode="after")
     def unique_identities(self):

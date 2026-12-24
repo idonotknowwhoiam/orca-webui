@@ -9,7 +9,7 @@ from fastapi.responses import FileResponse
 from fastapi.staticfiles import StaticFiles
 from sqlalchemy.exc import SQLAlchemyError
 
-from orca_server.api import health, session, projects, jobs, input, agent, computers, attempts, queues, dashboard
+from orca_server.api import health, session, projects, jobs, input, agent, computers, attempts, queues, dashboard, enrollment
 from orca_server.api.errors import error_response, register_errors
 from orca_server.api.dto import ErrorBody
 from orca_server.auth.identity import sync_identities
@@ -78,6 +78,7 @@ def create_app(settings: Settings | None = None, static_root: Path | None = None
     app.include_router(jobs.router, prefix="/api/v1")
     app.include_router(input.router, prefix="/api/v1")
     app.include_router(agent.router, prefix="/api/v1")
+    app.include_router(enrollment.router, prefix="/api/v1")
     app.include_router(computers.router, prefix="/api/v1")
     app.include_router(queues.router, prefix="/api/v1")
     app.include_router(dashboard.router, prefix="/api/v1")

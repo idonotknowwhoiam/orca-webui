@@ -12,3 +12,11 @@ export interface Computer {
 }
 
 export const computers = (signal?: AbortSignal) => api<Computer[]>('/computers', { signal })
+
+export function issueEnrollment(name: string) {
+  return api<{ code: string; expires_at: string }>('/computers/enrollment', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ name }),
+  })
+}

@@ -1,14 +1,22 @@
 <script setup lang="ts">
 import { onMounted, onBeforeUnmount, ref } from 'vue'
+import Button from 'primevue/button'
 import Card from 'primevue/card'
+import Dialog from 'primevue/dialog'
+import InputText from 'primevue/inputtext'
 import ProgressBar from 'primevue/progressbar'
-import { computers, type Computer } from '../api/computers'
+import { computers, issueEnrollment, type Computer } from '../api/computers'
 import { bytesLabel, statusLabel } from '../api/jobs'
-import { errorMessage } from '../api/client'
+import { ApiError, errorMessage, session } from '../api/client'
 
 const rows = ref<Computer[]>([])
 const error = ref('')
 const lastUpdate = ref<Date | null>(null)
+const enrollmentOpen = ref(false)
+const enrollmentName = ref('')
+const enrollment = ref<Awaited<ReturnType<typeof issueEnrollment>> | null>(null)
+const enrollmentBusy = ref(false)
+const enrollmentError = ref('')
 let timer: ReturnType<typeof setTimeout> | undefined
 let controller: AbortController | undefined
 let mounted = true
@@ -31,13 +39,49 @@ onBeforeUnmount(() => { mounted = false; controller?.abort(); clearTimeout(timer
 const bytes = (value: number | null) => value === null ? '—' : bytesLabel(value)
 const percent = (used: number | null, total: number | null) => used !== null && total ? Math.round(100 * used / total) : null
 const date = (value: string | null) => value ? new Date(value).toLocaleString() : '—'
+
+async function createEnrollment() {
+  enrollmentBusy.value = true
+  enrollmentError.value = ''
+  try {
+    enrollment.value = await issueEnrollment(enrollmentName.value.trim())
+  } catch (cause) {
+    enrollmentError.value = cause instanceof ApiError && cause.body.code === 'computer_name_exists'
+      ? 'Узел с таким именем уже существует.' : errorMessage(cause)
+  } finally {
+    enrollmentBusy.value = false
+  }
+}
+
+function resetEnrollment() {
+  enrollmentName.value = ''
+  enrollment.value = null
+  enrollmentError.value = ''
+}
 </script>
 
 <template>
   <header class="page-header page-heading">
     <h1>Компьютеры</h1>
     <span v-if="lastUpdate" class="muted">Обновлено {{ lastUpdate.toLocaleTimeString() }}</span>
+    <Button v-if="session?.user.can_enroll_agents" label="Добавить узел" @click="enrollmentOpen = true" />
   </header>
+  <Dialog v-model:visible="enrollmentOpen" modal header="Добавить узел" :closable="!enrollmentBusy"
+          :close-on-escape="!enrollmentBusy" @hide="resetEnrollment">
+    <form v-if="!enrollment" class="enrollment-form" @submit.prevent="createEnrollment">
+      <label for="enrollment-name">Имя узла</label>
+      <InputText id="enrollment-name" v-model="enrollmentName" required maxlength="128" autofocus />
+      <p v-if="enrollmentError" class="error-message" role="alert">{{ enrollmentError }}</p>
+      <Button type="submit" label="Создать код" :loading="enrollmentBusy" :disabled="!enrollmentName.trim()" />
+    </form>
+    <div v-else class="enrollment-form">
+      <p>На вычислительном узле запустите <code>sudo ./setup agent</code> и введите этот код.</p>
+      <label for="enrollment-code">Одноразовый код</label>
+      <InputText id="enrollment-code" :model-value="enrollment.code" readonly />
+      <span class="muted">Действует до {{ date(enrollment.expires_at) }}</span>
+      <Button label="Готово" @click="enrollmentOpen = false" />
+    </div>
+  </Dialog>
   <div v-if="error" role="alert" class="error-message">{{ error }} Данные могут быть устаревшими.</div>
   <div v-if="lastUpdate && !rows.length" class="empty-state">Нет зарегистрированных компьютеров.</div>
   <div class="computer-grid">
@@ -76,6 +120,7 @@ const date = (value: string | null) => value ? new Date(value).toLocaleString() 
 </template>
 
 <style scoped>
+.enrollment-form { display: grid; gap: .75rem; }
 .computer-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 340px), 1fr)); gap: 16px; }
 h2 { margin: 0; font-size: 1.15rem; overflow-wrap: anywhere; }
 .resource { display: grid; grid-template-columns: auto 1fr; gap: 8px; margin: 16px 0; font-size: .875rem; }
