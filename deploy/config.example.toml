@@ -2,16 +2,8 @@
 # For an IPv4 address or private DNS name, set ORCA_CADDY_TLS="tls internal" in the Compose environment
 # and install the Caddy CA on agents and browsers.
 [server]
-public_origin = "https://orca.example.org"
 file_root = "/var/lib/orca-server/files"
 session_ttl_seconds = 43200
-
-[database]
-host = "db"
-port = 5432
-name = "orca"
-user = "orca"
-password_file = "/run/secrets/db_password"
 
 # Replace placeholders via python -m orca_server.config hash-password/hash-token.
 [[users]]

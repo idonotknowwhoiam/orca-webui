@@ -63,3 +63,21 @@ def test_invalid_config_is_masked(tmp_path):
     with pytest.raises(ConfigError) as error:
         load_settings(config)
     assert "secret.invalid" not in str(error.value)
+
+
+def test_compose_origin_overrides_legacy_toml(tmp_path, monkeypatch):
+    config = tmp_path / "config.toml"
+    config.write_text("""
+        users = []
+        [server]
+        public_origin = "https://old.example"
+        file_root = "/var/lib/orca-server/files"
+        [database]
+        url = "postgresql://orca@db/orca"
+    """)
+    monkeypatch.setenv("ORCA_HOST", "192.0.2.10")
+    assert load_settings(config).server.public_origin == "https://192.0.2.10"
+    monkeypatch.setenv("ORCA_ORIGIN_PORT", "18453")
+    assert load_settings(config).server.public_origin == "https://192.0.2.10:18453"
+    monkeypatch.delenv("ORCA_HOST")
+    assert load_settings(config).server.public_origin == "https://old.example"

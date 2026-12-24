@@ -1,3 +1,9 @@
+x-orca-environment: &orca-environment
+  ORCA_CONFIG: /run/orca/config.toml
+  ORCA_HOST: ${ORCA_HOST:-orca.example.org}
+  ORCA_DB_NAME: ${ORCA_DB_NAME:-orca}
+  ORCA_DB_USER: ${ORCA_DB_USER:-orca}
+
 services:
   db:
     image: postgres:17.12
@@ -17,8 +23,7 @@ services:
   migrate:
     build: .
     command: ["alembic", "-c", "/app/alembic.ini", "upgrade", "head"]
-    environment:
-      ORCA_CONFIG: /run/orca/config.toml
+    environment: *orca-environment
     secrets: [db_password]
     volumes:
       - ${ORCA_CONFIG:-./deploy/config.toml}:/run/orca/config.toml:ro
@@ -29,7 +34,7 @@ services:
     build: .
     restart: unless-stopped
     environment:
-      ORCA_CONFIG: /run/orca/config.toml
+      <<: *orca-environment
       ORCA_STATIC_ROOT: /app/static
     secrets: [db_password]
     volumes:
@@ -50,8 +55,8 @@ services:
       ORCA_HOST: ${ORCA_HOST:-orca.example.org}
       ORCA_CADDY_TLS: ${ORCA_CADDY_TLS:-}
     ports:
-      - "${ORCA_HTTP_PORT:-80}:80"
-      - "${ORCA_HTTPS_PORT:-443}:443"
+      - "80:80"
+      - "443:443"
     volumes:
       - ./deploy/Caddyfile:/etc/caddy/Caddyfile:ro
       - caddy-data:/data

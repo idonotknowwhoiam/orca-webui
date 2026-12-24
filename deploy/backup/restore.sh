@@ -8,7 +8,7 @@ snapshot=$(realpath "$1")
 : "${ORCA_RESTORE_ENV:?Set path to isolated restore-test.env}"
 [[ "$ORCA_RESTORE_PROJECT" =~ ^[a-z0-9][a-z0-9_-]*$ ]] || exit 2
 [[ -f "$ORCA_RESTORE_ENV" ]] || exit 2
-compose=(docker compose -p "$ORCA_RESTORE_PROJECT" --env-file "$ORCA_RESTORE_ENV")
+compose=(docker compose -f compose.yaml -f deploy/restore.compose.yaml -p "$ORCA_RESTORE_PROJECT" --env-file "$ORCA_RESTORE_ENV")
 # Refuse any existing project/container/volume. Restore can only create a fresh project.
 [[ -z $("${compose[@]}" ps -a -q) ]] && [[ -z $(docker volume ls -q --filter "label=com.docker.compose.project=$ORCA_RESTORE_PROJECT") ]] || {
     echo 'Restore target already exists; choose a fresh isolated project' >&2; exit 1;

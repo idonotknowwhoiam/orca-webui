@@ -3,6 +3,7 @@
 import argparse
 import hashlib
 import os
+import re
 from getpass import getpass
 from pathlib import Path
 import tomllib
@@ -126,7 +127,7 @@ class Settings(ConfigModel):
     server: ServerSettings
     database: DatabaseSettings
     users: tuple[UserSettings, ...]
-    computers: tuple[ComputerSettings, ...]
+    computers: tuple[ComputerSettings, ...] = ()
 
     @model_validator(mode="after")
     def unique_identities(self):
@@ -145,8 +146,22 @@ def load_settings(path: Path | None = None) -> Settings:
             data = tomllib.load(file)
     except (OSError, tomllib.TOMLDecodeError, UnicodeError):
         raise ConfigError("Cannot read server configuration TOML") from None
+    if host := os.environ.get("ORCA_HOST"):
+        host = host.lower()
+        if not re.fullmatch(r"[a-z0-9](?:[a-z0-9.-]*[a-z0-9])?", host):
+            raise ConfigError("ORCA_HOST must be a DNS name or IPv4 address without a port")
+        if isinstance(data.get("server"), dict):
+            port = os.environ.get("ORCA_ORIGIN_PORT")
+            data["server"]["public_origin"] = f"https://{host}" + (f":{port}" if port else "")
     if url := os.environ.get("ORCA_DATABASE_URL"):
         data["database"] = {"url": url}
+    elif "database" not in data and os.environ.get("ORCA_HOST"):
+        data["database"] = {
+            "host": "db",
+            "name": os.environ.get("ORCA_DB_NAME", "orca"),
+            "user": os.environ.get("ORCA_DB_USER", "orca"),
+            "password_file": "/run/secrets/db_password",
+        }
     try:
         settings = Settings.model_validate(data)
         settings.database.connection_url()
@@ -154,6 +169,8 @@ def load_settings(path: Path | None = None) -> Settings:
     except ValidationError as exc:
         fields = ", ".join(".".join(map(str, item["loc"])) or "configuration" for item in exc.errors(include_input=False, include_context=False))
         raise ConfigError(f"Invalid server configuration fields: {fields}") from None
+    except ValueError:
+        raise ConfigError("Invalid server configuration") from None
 
 
 def main() -> None:

@@ -6,7 +6,7 @@
 
 ## 1. Предварительные условия
 
-- Linux управляющий сервер с Docker Engine и Docker Compose v2 и доступным сетевым адресом. Для публичного DNS-имени Caddy получает сертификат автоматически. Для стенда по IPv4 или внутреннему DNS-имени задать `ORCA_HOST` без схемы, `ORCA_CADDY_TLS="tls internal"` в `.env` и `server.public_origin` с тем же адресом и схемой `https://`. Настроить доверие к корневому сертификату CA Caddy в браузерах и на компьютерах агентов.
+- Linux управляющий сервер с Docker Engine и Docker Compose v2 и доступным сетевым адресом. Указать `ORCA_HOST` без схемы и порта в `.env`. Публичный адрес приложения — `https://ORCA_HOST`. Для публичного DNS-имени Caddy получает сертификат автоматически. Для IPv4 или внутреннего DNS-имени добавить `ORCA_CADDY_TLS="tls internal"` и настроить доверие к корневому сертификату в браузерах и на компьютерах агентов.
 - Два Linux-компьютера/VM с systemd и Python 3.13, доступом к HTTPS сервера; на одном не требуется публичный IP/входящий порт. На реальных вычислительных машинах установлены ORCA 6.1 и необходимый MPI, проверены версии и базовый локальный запуск по руководству ORCA.
 - Для локальной разработки uv, Node.js 24 LTS, npm, Python 3.13. Тестовые данные и тестовый заменитель ORCA под tests/fixtures/orca; для проверки научных форматов использовать разрешённые реальные fixture-логи, тестовый заменитель не является научным расчётом.
 - Два пользователя и два уникальных токена агентов; токены/пароли задаёт администратор, конфигурация не публикуется в Git, доступ к файлам конфигурации ограничен.
@@ -16,6 +16,7 @@
 Из корня репозитория создать локальную конфигурацию и секреты на основе файлов примера. Серверный CLI config hash-password интерактивно получает пароль и генерирует Argon2id hash, hash-token получает индивидуальный случайный токен и выводит его hash. Исходный токен передаётся ответственному за конкретный компьютер защищённым способом.
 
 ```bash
+cp deploy/.env.example .env
 cp deploy/config.example.toml deploy/config.toml
 chmod 600 deploy/config.toml
 uv sync --project backend --locked
@@ -23,7 +24,7 @@ uv run --project backend python -m orca_server.config hash-password
 uv run --project backend python -m orca_server.config hash-token
 ```
 
-В config.toml заполнить две записи users (username, password_hash), две computers (name, token_hash), адрес/настройки сервера. Задать секреты DB в защищённых локальных файлах по примеру Compose. Конфигурация доступна приложению read-only, том PostgreSQL и том /var/lib/orca-server/files постоянные, Caddy имеет свой том для TLS. Имена сервисов db, migrate, app, proxy.
+В `config.toml` заполнить записи `users` и `computers`. Для первой установки создать `deploy/secrets/db_password` со случайным значением и правами `0600`. Compose использует внутреннюю базу и роль `orca`. Для обновления сохранить существующий секрет и настройки PostgreSQL. Конфигурация доступна приложению только для чтения. PostgreSQL, файлы и TLS используют постоянные тома.
 
 ```bash
 docker compose config --quiet
@@ -148,7 +149,7 @@ sha256sum -c /path/to/test-backup/SHA256SUMS
 docker compose -p orca-restore --env-file deploy/restore-test.env up -d db
 docker compose -p orca-restore --env-file deploy/restore-test.env exec -T db pg_restore --exit-on-error --no-owner -U orca -d orca < /path/to/test-backup/db.dump
 docker compose -p orca-restore --env-file deploy/restore-test.env run --rm --no-deps -T --entrypoint tar app -C /var/lib/orca-server/files -xf - < /path/to/test-backup/files.tar
-docker compose -p orca-restore --env-file deploy/restore-test.env up -d --build
+docker compose -f compose.yaml -f deploy/restore.compose.yaml -p orca-restore --env-file deploy/restore-test.env up -d --build
 ```
 
 Предварительно убедиться, что созданные тома пусты и принадлежат restore-проекту, DB готова, file root существует/доступен UID приложения, конфигурация восстановлена в отдельную локальную копию. restore-test.env задаёт независимые порты, секреты, файл конфигурации и hostname. При физической утрате диска объём восстановленных данных ограничен последней проверенной копией и сохранившимися локальными данными агентов; для испытаний штатных перезапусков и повторов допустимая потеря равна нулю. Восстановленный сервер должен оставаться отделённым от рабочих агентов: процессы и токены на тестовом стенде контролируются тестом. Сравнить записи/ревизии, состояние попыток и хеши всех referenced blobs через проверку хранилища/скачивание, убедиться в отсутствии висячих ссылок. Присоединение действующих агентов к восстановленному серверу в эксплуатации требует сверки UUID/receipt и активных reservation; неизвестная попытка блокируется от автоматического назначения до проверки. Выполнить `orca-agent reconcile --config /etc/orca-agent/agent.toml --inspect` и серверный `python -m orca_server.admin reconcile --computer COMPUTER_UUID --operator USERNAME --inspect`. Сохранить копию, сверить unit/cgroup и записи/receipt, восстановить согласованный журнал. Применить `--apply --mode resume-known` с тем же UUID либо `--mode rebind-idle` только при подтверждённом отсутствии активной работы, с expected IDs/revision, evidence/reason/confirm согласно [Agent API](contracts/agent-api.md#operator-reconciliation-administrative-cli). Проверить audit, запрет выдачи до сверки и безопасное возобновление; при неизвестном процессе резерв остаётся.
