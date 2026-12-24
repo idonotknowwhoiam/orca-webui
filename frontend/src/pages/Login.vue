@@ -4,6 +4,7 @@ import { useRoute, useRouter } from 'vue-router'
 import Button from 'primevue/button'
 import InputText from 'primevue/inputtext'
 import { errorMessage, signIn } from '../api/client'
+import orcaMarkUrl from '../assets/orca-mark.svg?no-inline'
 
 const username = ref('')
 const password = ref('')
@@ -31,7 +32,7 @@ async function submit() {
 <template>
   <main class="login-layout">
     <section class="login-card" aria-labelledby="login-title">
-      <div class="brand-mark" aria-hidden="true">O</div>
+      <img :src="orcaMarkUrl" class="brand-mark" width="40" height="40" alt="">
       <div class="login-heading">
         <h1 id="login-title">Вход в ORCA WebUI</h1>
         <p>Менеджер квантово-химических расчётов</p>

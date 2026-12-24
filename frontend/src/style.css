@@ -25,15 +25,8 @@ h1 { font-size: 1.65rem; letter-spacing: -.035em; margin: 0; }
   box-shadow: 0 12px 32px #203b3810;
 }
 .brand-mark {
-  width: 40px;
-  height: 40px;
+  display: block;
   border-radius: 11px;
-  display: grid;
-  place-items: center;
-  font-size: 22px;
-  font-weight: 800;
-  color: #fff;
-  background: #176e68;
 }
 .login-heading { margin: 24px 0 32px; }
 .login-heading p { color: #556b73; margin: 8px 0 0; line-height: 1.5; }
