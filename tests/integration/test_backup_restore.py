@@ -92,9 +92,14 @@ def test_scheduled_backup_uses_same_verified_snapshot():
             result = command(BACKUP, '--status', check=False)
             marker = backup_dir / 'last-verified'
             if result.returncode == 0 and marker.exists() and marker.read_text() != previous:
-                trigger = subprocess.run(['systemctl', 'show', 'orca-webui-backup.timer', '--property=LastTriggerUSecMonotonic', '--value'],
-                                         check=True, capture_output=True, text=True)
-                assert int(trigger.stdout.strip()) > 0
+                # Read microseconds from D-Bus instead of systemctl's formatted duration.
+                trigger = subprocess.run([
+                    'busctl', 'get-property', 'org.freedesktop.systemd1',
+                    '/org/freedesktop/systemd1/unit/orca_2dwebui_2dbackup_2etimer',
+                    'org.freedesktop.systemd1.Timer', 'LastTriggerUSecMonotonic',
+                ], check=True, capture_output=True, text=True)
+                value_type, microseconds = trigger.stdout.split()
+                assert value_type == 't' and int(microseconds) > 0
                 return
             time.sleep(2)
         pytest.fail('Scheduled backup did not create a new verified snapshot')
