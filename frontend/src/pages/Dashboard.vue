@@ -42,7 +42,7 @@ onBeforeUnmount(() => { stopped = true; controller?.abort(); clearTimeout(timer)
       <div class="computer-grid">
         <Card v-for="node in data.computers" :key="node.id"><template #title>{{ node.name }}</template><template #content>
           <span class="status" :data-state="node.online ? 'succeeded' : ''">{{ node.online ? 'В сети' : 'Не в сети' }}</span>
-          <p>CPU {{ node.cpu_pct === null ? '—' : `${node.cpu_pct.toFixed(1)}%` }} · RAM {{ node.ram_used_bytes === null ? '—' : bytesLabel(node.ram_used_bytes) }}</p>
+          <p>CPU (все логические процессоры) {{ node.cpu_pct === null ? '—' : `${node.cpu_pct.toFixed(1)}%` }} · RAM {{ node.ram_used_bytes === null ? '—' : bytesLabel(node.ram_used_bytes) }}</p>
           <p v-if="node.active_job"><RouterLink class="table-link" :to="`/jobs/${node.active_job.id}`">{{ node.active_job.title }}</RouterLink></p>
           <RouterLink class="table-link" :to="node.queue_link">Очередь</RouterLink>
         </template></Card>

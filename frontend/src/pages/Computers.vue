@@ -99,7 +99,7 @@ function resetEnrollment() {
           <div><dt>Замер ресурсов</dt><dd>{{ date(node.observed_at) }}</dd></div>
         </dl>
         <div class="resource">
-          <span>CPU</span><strong>{{ node.cpu_pct === null ? '—' : `${node.cpu_pct.toFixed(1)}%` }}</strong>
+          <span>CPU (все логические процессоры)</span><strong>{{ node.cpu_pct === null ? '—' : `${node.cpu_pct.toFixed(1)}%` }}</strong>
           <ProgressBar v-if="node.cpu_pct !== null" :value="node.cpu_pct" :show-value="false" />
         </div>
         <div class="resource">
