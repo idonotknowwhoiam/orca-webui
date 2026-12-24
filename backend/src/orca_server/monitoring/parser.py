@@ -18,6 +18,9 @@ NEB_TABLE_HEADER = re.compile(r'^\s*OPTIM\.\s+ITERATION\s+(?:HEI|CI)\s+E\((?:HEI
 NEB_TABLE_ROW = re.compile(rf'^\s*[A-Z][A-Z0-9-]*\s+(\d+)\s+\d+\s+({NUMBER})\s+({NUMBER})\s+({NUMBER})\s+{NUMBER}(?:\s+{NUMBER}\s+{NUMBER})?\s*$')
 SCAN_COORDINATE = re.compile(rf'^\s*SCAN COORDINATE\s+({NUMBER})', re.I)
 IRC_STEP = re.compile(r'\bIRC\s+(?:STEP|ITERATION)\s+(\d+)', re.I)
+IRC_DIRECTION = re.compile(r'^\s*\**\s*(FORWARD|BACKWARD|DOWNHILL) IRC\s*\**\s*$')
+IRC_TABLE_HEADER = re.compile(r'^\s*ITERATION\s+E\(EH\)\s+DE\(KCAL/MOL\)\s+MAX\(\|G\|\)\s+RMS\(G\)')
+IRC_TABLE_ROW = re.compile(rf'^\s*(\d+)\s+({NUMBER})\s+{NUMBER}\s+{NUMBER}\s+{NUMBER}\s*$')
 MAX_LINE = 1024 * 1024
 
 
@@ -43,6 +46,8 @@ class OrcaParser:
         self.scf_table = False
         self.scf_count = 0
         self.context = 'unknown'
+        self.irc_stage = 'irc'
+        self.irc_table = False
 
     def feed(self, line: str) -> list[Sample]:
         text = line.upper()
@@ -68,7 +73,7 @@ class OrcaParser:
         elif 'NEB ITERATIONS' in text or NEB_TABLE_HEADER.match(text):
             self.context, self.stage = 'neb', 'neb'
             self.iteration = None
-        elif 'TS OPTIMIZATION' in text:
+        elif text.strip(' *\r\n') == 'TS OPTIMIZATION':
             self.context, self.stage = 'ts', 'ts'
             self.iteration = None
         elif found := OPT_CYCLE.search(text):
@@ -81,11 +86,15 @@ class OrcaParser:
         elif 'VIBRATIONAL FREQUENCIES' in text:
             self.context, self.stage = 'frequency', 'frequency'
             self.iteration = None
+        elif found := IRC_DIRECTION.match(text):
+            self.irc_stage = f'irc:{found.group(1).lower()}'
+            self.context, self.stage = 'irc', self.irc_stage
+            self.iteration = None
         elif found := IRC_STEP.search(text):
-            self.context, self.stage = 'irc', 'irc'
+            self.context, self.stage = 'irc', self.irc_stage
             self.iteration = int(found.group(1))
         elif 'IRC PATH' in text:
-            self.context, self.stage = 'irc', 'irc'
+            self.context, self.stage = 'irc', self.irc_stage
             self.iteration = None
 
         if 'SCF ITERATIONS' in text or SCF_HEADER.match(text):
@@ -102,8 +111,18 @@ class OrcaParser:
                 emit('scf_max_density', row.group(5), None, iteration)
         if SCF_END.search(text):
             self.scf_table = False
-            if self.context != 'unknown':
+            if self.context == 'irc':
+                self.stage = self.irc_stage
+            elif self.context != 'unknown':
                 self.stage = f'scan:{self.point}/opt' if self.context == 'scan' else self.context
+        if self.context == 'irc' and IRC_TABLE_HEADER.match(text):
+            self.irc_table = True
+        elif self.irc_table:
+            if found := IRC_TABLE_ROW.match(text):
+                self.iteration = int(found.group(1))
+                emit('irc_energy', found.group(2), 'Eh')
+            elif text.strip() and not text.lstrip().startswith('CONVERGENCE THRESHOLDS'):
+                self.irc_table = False
         if self.context == 'neb':
             if found := NEB_TABLE_ROW.match(text):
                 self.iteration = int(found.group(1))

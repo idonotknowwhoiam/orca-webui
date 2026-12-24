@@ -60,6 +60,33 @@ def test_orca_611_neb_ts_reads_the_hei_and_climbing_image_tables():
     assert any(sample.kind == 'opt_energy' and sample.stage == 'ts' for sample in samples)
 
 
+def test_orca_611_irc_reads_energy_by_direction_from_the_iteration_tables():
+    parser = OrcaParser()
+    log = [
+        'Program Version 6.1.1  -  RELEASE   -',
+        'Use the Hessian from the TS optimization if available',
+        '*                          FORWARD IRC                           *',
+        'Iteration    E(Eh)     dE(kcal/mol)  max(|G|)   RMS(G)',
+        'Convergence thresholds              0.002000  0.000500',
+        '    0      -224.725479    -1.226808  0.030715   0.010873',
+        '   32      -224.809663   -54.052842  0.001224   0.000473',
+        '***                    THE IRC HAS CONVERGED                     ***',
+        '*                         BACKWARD IRC                           *',
+        'Iteration    E(Eh)     dE(kcal/mol)  max(|G|)   RMS(G)',
+        'Convergence thresholds              0.002000  0.000500',
+        '    0      -224.725481    -1.228063  0.030712   0.010872',
+        '***                    THE IRC HAS CONVERGED                     ***',
+        '    9      -224.700000   -40.000000  0.000000   0.000000',
+    ]
+    samples = [sample for line in log for sample in parser.feed(line)]
+    assert [(sample.stage, sample.iteration, sample.value, sample.unit) for sample in samples] == [
+        ('irc:forward', 0, -224.725479, 'Eh'),
+        ('irc:forward', 32, -224.809663, 'Eh'),
+        ('irc:backward', 0, -224.725481, 'Eh'),
+    ]
+    assert parser.stage == 'irc:backward'
+
+
 def test_large_progress_ingest_flushes_in_bounded_batches(tmp_path):
     from uuid import uuid4
     from orca_server.models.storage import LogStream
