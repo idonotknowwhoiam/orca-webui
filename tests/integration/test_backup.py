@@ -12,7 +12,6 @@ from test_systemd_stop import submit
 
 ROOT = Path(__file__).resolve().parents[2]
 BACKUP = ROOT / 'deploy/backup/backup.sh'
-RESTORE = ROOT / 'deploy/backup/restore.sh'
 
 
 def command(path, *args, env=None, check=True):
@@ -44,10 +43,9 @@ def test_missing_and_overdue_backup_status(tmp_path):
     assert result.returncode != 0 and 'age_seconds=' in result.stdout
 
 
-@pytest.mark.skipif(os.environ.get('ORCA_TEST_BACKUP_RESTORE') != '1', reason='Requires disposable Compose source and new restore project')
-def test_compose_backup_failure_and_isolated_restore():
+@pytest.mark.skipif(os.environ.get('ORCA_TEST_BACKUP') != '1', reason='Requires disposable Compose project')
+def test_failed_compose_backup_preserves_previous_snapshot():
     origin = os.environ['ORCA_TEST_BACKUP_ORIGIN']
-    target = os.environ['ORCA_TEST_RESTORE_ORIGIN']
     ca = os.environ['ORCA_TEST_BACKUP_CA']
     backup_dir = Path(os.environ['ORCA_BACKUP_DIR'])
     with browser(origin, ca) as client:
@@ -56,8 +54,6 @@ def test_compose_backup_failure_and_isolated_restore():
         project.raise_for_status()
         path = submit(client, project.json()['id'], computer, 0)
         before = client.get(path).json()
-        entry = client.get(path + '/input').json()['uploaded_entries'][0]
-        before_bytes = client.get(path + '/input/files/' + entry['id']).content
     result = command(BACKUP)
     assert 'Verified backup:' in result.stdout
     snapshot_id = (backup_dir / 'last-verified').read_text().strip()
@@ -67,16 +63,9 @@ def test_compose_backup_failure_and_isolated_restore():
     assert failure.returncode != 0
     assert (backup_dir / 'last-verified').read_text().strip() == snapshot_id
     assert command(BACKUP, '--status', check=False).returncode != 0
+    subprocess.run(['sha256sum', '-c', 'SHA256SUMS'], cwd=snapshot, check=True, capture_output=True)
     with browser(origin, ca) as client:
         assert client.get(path).json() == before
-    target_config = Path(os.environ['ORCA_TEST_RESTORE_CONFIG'])
-    target_config.write_text((snapshot / 'config.toml').read_text().replace(origin, target))
-    target_config.chmod(0o600)
-    command(RESTORE, str(snapshot))
-    with browser(target, ca) as client:
-        assert client.get(path).json() == before
-        assert client.get(path + '/input/files/' + entry['id']).content == before_bytes
-    assert command(RESTORE, str(snapshot), check=False).returncode != 0
 
 
 @pytest.mark.skipif(os.environ.get('ORCA_TEST_BACKUP_TIMER') != '1', reason='Requires dedicated Linux Docker host with installed test backup timer')

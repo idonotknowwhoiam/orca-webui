@@ -91,7 +91,7 @@ npm --prefix frontend run build
 (cd frontend && npm exec -- playwright install chromium && npm exec -- playwright test)
 ```
 
-Для E2E задать ORCA_TEST_ORIGIN, тестовые ORCA_TEST_USERNAME/ORCA_TEST_PASSWORD и ORCA_TEST_USERNAME_TWO/ORCA_TEST_PASSWORD_TWO, ORCA_TEST_AGENT=1 для синтетических расчётов. Прямые Linux integration-сценарии активируются ORCA_TEST_SYSTEMD_STOP=1, ORCA_TEST_RECOVERY=1, ORCA_TEST_SYSTEMD_ISOLATION=1, ORCA_TEST_DEPENDENCY_CHAIN=1 с ORCA_TEST_CA_FILE и тестовыми агентами. Проверки backup/restore используют ORCA_TEST_BACKUP_RESTORE=1, отдельные проекты/порты и переменные из `tests/integration/test_backup_restore.py`. Проверки планового Linux backup и reboot узла требуют отдельного разрешённого стенда и явных ORCA_TEST_BACKUP_TIMER=1 / ORCA_TEST_REBOOT=1. На Linux/двух агентах запустить сквозные тесты с изолированными конфигурациями и test executable, затем отдельно smoke с реальной ORCA. Проверить SC-001–016 по таблице ниже. Настоящий PostgreSQL требуется для row/advisory locks и частичных уникальных индексов. Проверки с test executable включают controlled exit/slow writes, binary file > нескольких chunks, частичные строки лога, циклы/конфликты и намеренные разрывы.
+Для E2E задать ORCA_TEST_ORIGIN, тестовые ORCA_TEST_USERNAME/ORCA_TEST_PASSWORD и ORCA_TEST_USERNAME_TWO/ORCA_TEST_PASSWORD_TWO, ORCA_TEST_AGENT=1 для синтетических расчётов. Прямые Linux integration-сценарии активируются ORCA_TEST_SYSTEMD_STOP=1, ORCA_TEST_RECOVERY=1, ORCA_TEST_SYSTEMD_ISOLATION=1, ORCA_TEST_DEPENDENCY_CHAIN=1 с ORCA_TEST_CA_FILE и тестовыми агентами. Интеграционная проверка бэкапа использует ORCA_TEST_BACKUP=1 и переменные из `tests/integration/test_backup.py`. Проверки планового Linux backup и reboot узла требуют отдельного разрешённого стенда и явных ORCA_TEST_BACKUP_TIMER=1 / ORCA_TEST_REBOOT=1. На Linux/двух агентах запустить сквозные тесты с изолированными конфигурациями и test executable, затем отдельно smoke с реальной ORCA. Проверить SC-001–016 по таблице ниже. Настоящий PostgreSQL требуется для row/advisory locks и частичных уникальных индексов. Проверки с test executable включают controlled exit/slow writes, binary file > нескольких chunks, частичные строки лога, циклы/конфликты и намеренные разрывы.
 
 ## 5. Сквозные сценарии приёмки
 
@@ -140,36 +140,13 @@ sudo systemctl start orca-webui-backup.service
 journalctl -u orca-webui-backup.service -n 50
 ```
 
-Статус показывает время снимка, время завершения, независимое место сохранения, последнюю ошибку и просрочку, при отсутствии проверенной копии/возрасте > порога/неуспехе возвращает ненулевой код. После имитации ошибки должно сохраниться прежнее проверенное поколение; неполный новый набор не является резервной копией. При физической утрате восстановление ограничено последним успешным снимком и оставшимися локальными файлами, просроченный запуск расширяет возможное окно потери. Для рискованных миграций перед запуском новой версии обязательна отдельная успешная копия и проверка восстановления.
+Статус показывает время снимка, время завершения, независимое место сохранения, последнюю ошибку и просрочку, при отсутствии проверенной копии/возрасте > порога/неуспехе возвращает ненулевой код. После имитации ошибки должно сохраниться прежнее проверенное поколение; неполный новый набор не является резервной копией. При физической утрате восстановление ограничено последним успешным снимком и оставшимися локальными файлами, просроченный запуск расширяет возможное окно потери. Для рискованных миграций перед запуском новой версии обязательна отдельная успешная копия со сверенными контрольными суммами.
 
-### Проверка согласованной копии
+### Восстановление после сбоя
 
-На **тестовом** сервере приостановить запись серверного приложения (агенты продолжают считать/буферизовать локально). Дождаться остановки app, сделать копию PostgreSQL и всего файлового тома в независимом каталоге/хранилище с ограниченным доступом, сохранить также конфигурацию и версии образов. Команды предполагают создание в реализации deploy/backup с процедурой резервного копирования, проверяющей успешность всех команд. Общая последовательность:
+Порядок импорта PostgreSQL, файлов и TLS в обычное развёртывание описан в [инструкции по восстановлению](../../deploy/backup/README.md#восстановление-после-сбоя). Перед подключением рабочих агентов сверить UUID, активные резервирования и подтверждения доставки по [Agent API](contracts/agent-api.md#operator-reconciliation-administrative-cli).
 
-```bash
-umask 077
-mkdir -p /path/to/test-backup
-docker compose stop app
-docker compose exec -T db pg_dump -U orca -d orca -Fc > /path/to/test-backup/db.dump
-docker compose run --rm --no-deps -T --entrypoint tar app -C /var/lib/orca-server/files -cf - . > /path/to/test-backup/files.tar
-cp deploy/config.toml /path/to/test-backup/config.toml
-sha256sum /path/to/test-backup/db.dump /path/to/test-backup/files.tar /path/to/test-backup/config.toml > /path/to/test-backup/SHA256SUMS
-docker compose up -d app proxy
-```
-
-Использовать имя DB и пользователя из конфигурации, путь заменить отдельным защищённым местом. В backup runbook зафиксировать конфигурацию секретов/необходимых ключей и Compose/версию образов, проверить хеши и не считать неполный backup успешным. При возобновлении app агент синхронизирует буфер. Восстановление только в отдельный проект с отдельными томами, тестовым портом и соответствующими сохранёнными настройками. Скопировать deploy/restore-test.env.example в deploy/restore-test.env и задать локальные параметры:
-
-```bash
-sha256sum -c /path/to/test-backup/SHA256SUMS
-docker compose -p orca-restore --env-file deploy/restore-test.env up -d db
-docker compose -p orca-restore --env-file deploy/restore-test.env exec -T db pg_restore --exit-on-error --no-owner -U orca -d orca < /path/to/test-backup/db.dump
-docker compose -p orca-restore --env-file deploy/restore-test.env run --rm --no-deps -T --entrypoint tar app -C /var/lib/orca-server/files -xf - < /path/to/test-backup/files.tar
-docker compose -f compose.yaml -f deploy/restore.compose.yaml -p orca-restore --env-file deploy/restore-test.env up -d --build
-```
-
-Предварительно убедиться, что созданные тома пусты и принадлежат restore-проекту, DB готова, file root существует/доступен UID приложения, конфигурация восстановлена в отдельную локальную копию. restore-test.env задаёт независимые порты, секреты, файл конфигурации и hostname. При физической утрате диска объём восстановленных данных ограничен последней проверенной копией и сохранившимися локальными данными агентов; для испытаний штатных перезапусков и повторов допустимая потеря равна нулю. Восстановленный сервер должен оставаться отделённым от рабочих агентов: процессы и токены на тестовом стенде контролируются тестом. Сравнить записи/ревизии, состояние попыток и хеши всех referenced blobs через проверку хранилища/скачивание, убедиться в отсутствии висячих ссылок. Присоединение действующих агентов к восстановленному серверу в эксплуатации требует сверки UUID/receipt и активных reservation; неизвестная попытка блокируется от автоматического назначения до проверки. Выполнить `orca-agent reconcile --config /etc/orca-agent/agent.toml --inspect` и серверный `python -m orca_server.admin reconcile --computer COMPUTER_UUID --operator USERNAME --inspect`. Сохранить копию, сверить unit/cgroup и записи/receipt, восстановить согласованный журнал. Применить `--apply --mode resume-known` с тем же UUID либо `--mode rebind-idle` только при подтверждённом отсутствии активной работы, с expected IDs/revision, evidence/reason/confirm согласно [Agent API](contracts/agent-api.md#operator-reconciliation-administrative-cli). Проверить audit, запрет выдачи до сверки и безопасное возобновление; при неизвестном процессе резерв остаётся.
-
-После верифицированной копии проверить обновление приложения/миграцию на восстановленном окружении. При штатном upgrade сервера остановить старый app, создать и проверить резервную копию, выполнить alembic upgrade head через migrate, запустить новый app и выполнить контрольную проверку. При неуспехе миграции удерживать app остановленным и восстановить согласованные DB+файлы по runbook. Прежние данные и тома обязательны к сохранению, удаление томов не часть обновления.
+При штатном обновлении создать и проверить резервную копию, остановить app, выполнить миграции, запустить новый app и проверить готовность. При ошибке миграции сохранить исходные тома и снимок, удерживать app остановленным до восстановления.
 
 ## 7. Готовность
 

@@ -22,19 +22,26 @@ COMPOSE_ENV_FILES=/opt/orca-webui/.env
 
 Для ежедневного запуска установите `orca-webui-backup.service` и `.timer` в `/etc/systemd/system/`, при необходимости измените абсолютный путь в service. Запустите `systemctl daemon-reload` и `systemctl enable --now orca-webui-backup.timer`. Таймер использует `OnCalendar=daily` и `Persistent=true`. Ручной запуск через `systemctl start orca-webui-backup.service` использует ту же блокировку, конфигурацию и проверку. Для другого расписания задайте systemd override таймера и согласуйте RPO. `backup.sh --status` показывает последний результат, возраст снимка и возвращает ненулевой код при отсутствии успешного снимка, ошибке текущего запуска или превышении RPO. Проверка выполняется после остановки app; при ошибке app запускается обратно и предыдущая проверенная копия сохраняется. Одновременный второй запуск отклоняется.
 
-## Проверочное восстановление
+## Восстановление после сбоя
 
-Скопируйте `deploy/restore-test.env.example` в защищённый локальный файл и задайте тестовые порты на loopback, `ORCA_HOST` и путь к копии `config.toml` из выбранного снимка. Скрипт использует `deploy/restore.compose.yaml` и вычисляет HTTPS origin по адресу и тестовому порту. Пароль новой базы берётся из Compose. Рабочие агенты должны продолжать использовать исходный сервер.
+Подготовьте обычное развёртывание с пустыми томами базы, файлов и Caddy. Если старые тома доступны, сохраните их отдельно. В `.env` задайте рабочий адрес и параметры базы из выбранного снимка. Для сборки возьмите версию приложения, соответствующую снимку. Выполните из корня проекта, подставив путь из `ORCA_CONFIG`, если он задан в `.env`:
 
 ```bash
-export ORCA_RESTORE_PROJECT=orca-restore-test
-export ORCA_RESTORE_ENV=/absolute/path/to/restore-test.env
-./deploy/backup/restore.sh /mnt/independent-storage/orca-webui/snapshot-EXAMPLE
+snapshot=/mnt/independent-storage/orca-webui/snapshot-EXAMPLE
+(cd "$snapshot" && sha256sum -c SHA256SUMS)
+install -m 600 "$snapshot/config.toml" deploy/config.toml
+docker compose build app migrate
+docker compose up -d --wait db
+docker compose exec -T db sh -c 'pg_restore --single-transaction --no-owner -U "$POSTGRES_USER" -d "$POSTGRES_DB"' < "$snapshot/db.dump"
+docker compose run --rm --no-deps -T --entrypoint tar app -C /var/lib/orca-server/files -xf - < "$snapshot/files.tar"
+docker compose run --rm --no-deps -T --entrypoint tar proxy -C /data -xf - < "$snapshot/tls.tar"
+docker compose run --rm --no-deps -T migrate
+docker compose run --rm --no-deps -T --entrypoint python app -m orca_server.files.verify
 ```
 
-Скрипт проверяет SHA-256 снимка, требует новый Compose-проект с отсутствующими контейнерами и томами, импортирует dump, файловый и TLS томы, выполняет миграцию и read-only проверку committed blobs с их ссылками. После успешной проверки запускает app/proxy. Проверить вход, список попыток, исходные и исполненные входы, логи, files и их SHA-256. Оба проекта должны иметь отдельные тома и порты. Не подключайте рабочий агент к восстановленному серверу до операторской сверки идентичности, reservation и receipt согласно agent API.
+Остановитесь при первой ошибке. Держите рабочие агенты отключёнными до сверки идентичности, резервирований и подтверждений доставки по [Agent API](../../specs/001-orca-calculation-manager/contracts/agent-api.md#operator-reconciliation-administrative-cli).
 
-Перед изменением production-схемы создайте отдельную проверенную копию, выполните пробное восстановление и обновление в изолированном проекте. При отказе миграции исходные тома и снимок сохраняются. При физической утрате носителя восстановление ограничено последним успешным снимком и локальными файлами агентов.
+После успешной проверки запустите `docker compose up -d --wait app proxy`. Проверьте вход в WebUI, список попыток и доступность их файлов. При физической утрате носителя восстановление ограничено последним успешным снимком и локальными файлами агентов.
 
 ## Результаты проверочного восстановления
 
