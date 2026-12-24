@@ -3,6 +3,7 @@ import { ref, watch } from 'vue'
 import { RouterLink, RouterView, useRouter } from 'vue-router'
 import Button from 'primevue/button'
 import { errorMessage, session, signOut } from './api/client'
+import orcaMarkUrl from './assets/orca-mark.svg?no-inline'
 
 const router = useRouter()
 const error = ref('')
@@ -30,7 +31,7 @@ async function logout() {
   <div v-if="session" class="app-shell">
     <aside class="sidebar">
       <RouterLink class="brand" to="/dashboard">
-        <div class="brand-mark" aria-hidden="true">O</div>
+        <img :src="orcaMarkUrl" class="brand-mark" width="40" height="40" alt="">
         <span>ORCA WebUI</span>
       </RouterLink>
       <nav aria-label="Главное меню">
