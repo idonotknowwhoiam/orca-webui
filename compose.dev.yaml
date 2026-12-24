@@ -1,10 +1,35 @@
 name: orca-webui-dev
 
+x-dev-config: &dev-config
+  type: bind
+  source: ./deploy/config.dev.toml
+  target: /run/orca/config.toml
+  read_only: true
+  bind:
+    create_host_path: false
+
 services:
   db:
     environment:
       POSTGRES_DB: orca
       POSTGRES_USER: orca
-    networks: [default]
+    networks:
+      default:
+        aliases: [orca-dev-db]
     ports:
       - "127.0.0.1:55432:5432"
+  migrate:
+    environment:
+      ORCA_HOST: ""
+    volumes:
+      - *dev-config
+  app:
+    environment:
+      ORCA_HOST: ""
+    volumes:
+      - *dev-config
+      - ./local-data/dev/files:/var/lib/orca-server/files
+    ports:
+      - "127.0.0.1:8000:8000"
+  proxy:
+    profiles: [proxy]

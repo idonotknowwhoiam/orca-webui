@@ -1,0 +1,11 @@
+# Local development credentials. Sign in as dev / dev.
+[server]
+public_origin = "http://localhost:8000"
+file_root = "/var/lib/orca-server/files"
+
+[database]
+url = "postgresql://orca:orca@orca-dev-db:5432/orca"
+
+[[users]]
+username = "dev"
+password_hash = '$argon2id$v=19$m=65536,t=3,p=4$ZRxddmfH6DRfv194pov6+g$e4/ZEjGNXFvuBtfL/oApEsTChNVLZ8zw9ll7irYQ9hk'
