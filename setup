@@ -1,0 +1,44 @@
+#!/bin/bash
+set -euo pipefail
+
+root=$(cd -- "$(dirname -- "$0")" && pwd)
+if (( EUID != 0 )); then
+    echo 'Usage: sudo ./setup server|agent' >&2
+    exit 2
+fi
+
+case "${1:-}" in
+server)
+    docker compose version
+    install -d -m 0755 /etc/orca-webui
+    project_file=/etc/orca-webui/project-dir
+    if [[ -e "$project_file" && "$(cat "$project_file")" != "$root" ]]; then
+        echo 'Update from the original server directory to preserve the Compose project.' >&2
+        exit 1
+    fi
+    printf '%s\n' "$root" > "$project_file"
+    chmod 0644 "$project_file"
+    install -m 0755 "$root/deploy/orca-server" /usr/local/sbin/orca-server
+    exec /usr/local/sbin/orca-server setup
+    ;;
+agent)
+    if ! command -v uv >/dev/null; then
+        command -v curl >/dev/null || { echo 'Install curl and ca-certificates first.' >&2; exit 1; }
+        installer=$(mktemp)
+        trap 'rm -f -- "$installer"' EXIT
+        curl -fsSL https://astral.sh/uv/install.sh -o "$installer"
+        UV_UNMANAGED_INSTALL=/usr/local/bin sh "$installer"
+        rm -f -- "$installer"
+        trap - EXIT
+    fi
+    if ! command -v python3.13 >/dev/null; then
+        UV_PYTHON_INSTALL_DIR=/opt/orca-python UV_PYTHON_BIN_DIR=/usr/local/bin uv python install 3.13
+    fi
+    "$root/agent/systemd/install.sh"
+    exec /usr/local/sbin/orca-agent setup
+    ;;
+*)
+    echo 'Usage: sudo ./setup server|agent' >&2
+    exit 2
+    ;;
+esac

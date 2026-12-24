@@ -72,7 +72,10 @@ def main() -> None:
     parser = argparse.ArgumentParser(description="ORCA calculation agent")
     parser.add_argument("--version", action="version", version=version("orca-agent"))
     commands = parser.add_subparsers(dest="command", required=True)
-    for name in ("configure", "check", "run", "status"):
+    configure_command = commands.add_parser("configure")
+    configure_command.add_argument("--config", type=Path, default=DEFAULT_CONFIG)
+    configure_command.add_argument("--ca-file", type=Path)
+    for name in ("check", "run", "status"):
         commands.add_parser(name).add_argument("--config", type=Path, default=DEFAULT_CONFIG)
     command = commands.add_parser("reconcile")
     command.add_argument("--config", type=Path, default=DEFAULT_CONFIG)
@@ -85,7 +88,7 @@ def main() -> None:
     logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(message)s")
     try:
         if args.command == "configure":
-            configure(args.config)
+            configure(args.config, args.ca_file)
             return
         config = load_config(args.config)
         if args.command == "run":

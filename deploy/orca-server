@@ -1,0 +1,119 @@
+#!/usr/bin/python3
+"""Operate the Compose project recorded by the server installer."""
+
+import argparse
+from getpass import getpass
+import ipaddress
+import json
+import os
+from pathlib import Path
+import re
+import secrets
+import subprocess
+import sys
+import tempfile
+
+
+def compose(*args, **kwargs):
+    return subprocess.run(["docker", "compose", *args], check=True, **kwargs)
+
+
+def write_new(path, value):
+    path.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
+    with tempfile.NamedTemporaryFile(mode="w", dir=path.parent) as staged:
+        staged.write(value)
+        staged.flush()
+        os.fsync(staged.fileno())
+        os.link(staged.name, path)
+
+
+def configure():
+    env_file = Path(".env")
+    if not env_file.exists():
+        host = input("Server DNS name or IPv4 address: ").strip().lower()
+        if (len(host) > 253 or not all(
+            re.fullmatch(r"[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?", label)
+            for label in host.split(".")
+        ) or host == "orca.example.org"):
+            raise ValueError("Enter a server DNS name or IPv4 address without a port")
+        try:
+            ipaddress.IPv4Address(host)
+        except ipaddress.AddressValueError:
+            default_internal = "." not in host or host.endswith((".internal", ".local", ".test"))
+            default = "[Y/n]" if default_internal else "[y/N]"
+            answer = input(f"Use an internal TLS certificate? {default} ").strip().lower()
+            if answer not in ("", "y", "yes", "n", "no"):
+                raise ValueError("Answer y or n")
+            internal = answer in ("y", "yes") if answer else default_internal
+        else:
+            internal = True
+        write_new(env_file, f"ORCA_HOST={host}\n" + ('ORCA_CADDY_TLS="tls internal"\n' if internal else ""))
+
+    model = json.loads(compose("config", "--format", "json", capture_output=True).stdout)
+    services = model["services"]
+    host = services["proxy"]["environment"]["ORCA_HOST"]
+    if host == "orca.example.org":
+        raise ValueError("Set ORCA_HOST in .env to the actual address and rerun setup")
+    config_path = Path(next(
+        entry["source"] for entry in services["app"]["volumes"] if entry["target"] == "/run/orca/config.toml"
+    ))
+    password_path = Path(model["secrets"]["db_password"]["file"])
+    if not password_path.exists():
+        volume_name = model["volumes"]["db"]["name"]
+        if subprocess.run(["docker", "volume", "inspect", volume_name], capture_output=True).returncode == 0:
+            raise ValueError("Restore the database secret for the existing volume before running setup")
+        write_new(password_path, secrets.token_hex(32) + "\n")
+
+    if not config_path.exists():
+        username = input("First WebUI username: ").strip()
+        if not username or len(username) > 128:
+            raise ValueError("Enter a username of up to 128 characters")
+        password = getpass("WebUI password: ")
+        if not password or password != getpass("Repeat WebUI password: "):
+            raise ValueError("Passwords must be nonempty and match")
+        compose("build", "app")
+        password_hash = compose(
+            "run", "--rm", "--no-deps", "-T", "--entrypoint", "python", "app", "-c",
+            "import sys; from pwdlib import PasswordHash; print(PasswordHash.recommended().hash(sys.stdin.read()))",
+            input=password, text=True, stdout=subprocess.PIPE,
+        ).stdout.strip()
+        write_new(config_path, (
+            '[server]\nfile_root = "/var/lib/orca-server/files"\n\n[[users]]\n'
+            f"username = {json.dumps(username, ensure_ascii=False)}\npassword_hash = {json.dumps(password_hash)}\n"
+        ))
+    compose("up", "-d", "--build", "--wait")
+    print(f"WebUI: https://{host}")
+    if services["proxy"]["environment"].get("ORCA_CADDY_TLS") == "tls internal":
+        print("Export the root certificate with: sudo orca-server ca > orca-caddy-root.crt")
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("command", choices=("setup", "status", "logs", "restart", "ca", "admin"))
+    parser.add_argument("arguments", nargs=argparse.REMAINDER)
+    args = parser.parse_args()
+    if args.arguments and args.command not in ("logs", "admin"):
+        parser.error("Unexpected arguments")
+    project = Path("/etc/orca-webui/project-dir").read_text().strip()
+    os.chdir(project)
+    match args.command:
+        case "setup":
+            configure()
+        case "status":
+            compose("ps")
+        case "logs":
+            compose("logs", "--tail=100", *args.arguments)
+        case "restart":
+            compose("restart", "app", "proxy")
+        case "ca":
+            compose("exec", "-T", "proxy", "cat", "/data/caddy/pki/authorities/local/root.crt")
+        case "admin":
+            compose("exec", "-T", "app", "python", "-m", "orca_server.admin", *args.arguments)
+
+
+if __name__ == "__main__":
+    try:
+        main()
+    except (OSError, EOFError, ValueError, subprocess.CalledProcessError) as exc:
+        print(f"orca-server: {exc}", file=sys.stderr)
+        sys.exit(1)

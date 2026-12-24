@@ -1,0 +1,39 @@
+#!/bin/bash
+set -euo pipefail
+
+agent=(runuser -u orca-agent -- /opt/orca-agent/.venv/bin/orca-agent)
+service=orca-agent.service
+command=${1:-help}
+if (( $# )); then shift; fi
+case "$command" in
+setup)
+    if [[ ! -f /etc/orca-agent/agent.toml ]]; then
+        read -r -p 'CA certificate path for internal HTTPS (blank for public HTTPS): ' ca
+        if [[ -n "$ca" ]]; then
+            install -m 0644 -- "$ca" /etc/orca-agent/server-ca.crt
+            "${agent[@]}" configure --ca-file /etc/orca-agent/server-ca.crt
+        else
+            "${agent[@]}" configure
+        fi
+    fi
+    "${agent[@]}" check
+    systemctl enable "$service"
+    systemctl restart "$service"
+    ;;
+configure|check|status|reconcile)
+    exec "${agent[@]}" "$command" "$@"
+    ;;
+start|stop|restart)
+    exec systemctl "$command" "$service"
+    ;;
+logs)
+    exec journalctl -u "$service" -n 100 "$@"
+    ;;
+help|--help)
+    echo 'Usage: sudo orca-agent setup|configure|check|status|start|stop|restart|logs|reconcile'
+    ;;
+*)
+    echo "Unknown agent command: $command" >&2
+    exit 2
+    ;;
+esac

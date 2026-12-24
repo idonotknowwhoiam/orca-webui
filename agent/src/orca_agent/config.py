@@ -98,7 +98,7 @@ def save_config(path: Path, config: Config):
         Path(name).unlink(missing_ok=True)
 
 
-def configure(path: Path):
+def configure(path: Path, ca_file: Path | None = None):
     old = load_config(path) if path.exists() else None
     url = input("Server HTTPS URL: ").strip()
     token = getpass("Computer token: ")
@@ -108,6 +108,6 @@ def configure(path: Path):
     memory = int(input("Allocated memory (MiB): "))
     config = Config(url, token, executable, cores, memory, old.installation_id if old else uuid4(),
                     old.data_root if old else Path("/var/lib/orca-agent"),
-                    old.poll_seconds if old else 5, old.ca_file if old else None,
+                    old.poll_seconds if old else 5, ca_file or (old.ca_file if old else None),
                     Path(mpi) if mpi else None)
     save_config(path, config)
