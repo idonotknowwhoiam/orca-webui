@@ -2,8 +2,9 @@
 set -euo pipefail
 
 root=$(cd -- "$(dirname -- "$0")" && pwd)
+usage='Usage: sudo ./setup server | sudo ./setup agent [update|uninstall]'
 if (( EUID != 0 )); then
-    echo 'Usage: sudo ./setup server|agent' >&2
+    echo "$usage" >&2
     exit 2
 fi
 
@@ -22,6 +23,16 @@ server)
     exec /usr/local/sbin/orca-server setup
     ;;
 agent)
+    case "$#:${2:-}" in
+    2:update|2:uninstall)
+        exec "$root/agent/systemd/install.sh" "$2"
+        ;;
+    1:) ;;
+    *)
+        echo "$usage" >&2
+        exit 2
+        ;;
+    esac
     if ! command -v uv >/dev/null; then
         command -v curl >/dev/null || { echo 'Install curl and ca-certificates first.' >&2; exit 1; }
         installer=$(mktemp)
@@ -34,11 +45,10 @@ agent)
     if ! command -v python3.13 >/dev/null; then
         UV_PYTHON_INSTALL_DIR=/opt/orca-python UV_PYTHON_BIN_DIR=/usr/local/bin uv python install 3.13
     fi
-    "$root/agent/systemd/install.sh"
-    exec /usr/local/sbin/orca-agent setup
+    exec "$root/agent/systemd/install.sh" setup
     ;;
 *)
-    echo 'Usage: sudo ./setup server|agent' >&2
+    echo "$usage" >&2
     exit 2
     ;;
 esac
