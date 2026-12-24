@@ -3,8 +3,7 @@ import { ref } from 'vue'
 import Button from 'primevue/button'
 import { api, errorMessage } from '../api/client'
 import { bytesLabel, type FileEntry } from '../api/jobs'
-import type { AttemptFileInfo } from '../composables/useAttemptPolling'
-const props = defineProps<{ attemptId: string; files: AttemptFileInfo | null }>()
+const props = defineProps<{ attemptId: string; entries: FileEntry[]; heading: string }>()
 const selected = ref<FileEntry | null>(null)
 const preview = ref('')
 const offset = ref(0)
@@ -22,15 +21,12 @@ async function read(entry: FileEntry, more = false) {
 </script>
 <template>
   <div class="panel">
-    <h2>Подготовленные входные файлы</h2>
-    <div v-for="entry in files?.prepared_input_entries ?? []" :key="entry.id" class="file-row">
-      <strong>{{ entry.relative_path }}</strong><span v-if="entry.provenance" class="muted">Источник {{ entry.provenance.source_path }} · {{ entry.provenance.source_attempt_uuid }}</span><span>{{ bytesLabel(entry.size_bytes) }}</span>
-      <Button label="Просмотр" text size="small" @click="read(entry)" /><a class="table-link" :href="url(entry.id)" download>Скачать</a>
-    </div>
-    <h2>Результаты</h2>
-    <p v-if="!files?.result_entries.length" class="muted">Пока нет подтверждённых файлов.</p>
-    <div v-for="entry in files?.result_entries ?? []" :key="entry.id" class="file-row">
-      <strong>{{ entry.kind === 'executed_input' ? 'Исполненный .inp · ' : '' }}{{ entry.relative_path }}</strong><span>{{ bytesLabel(entry.size_bytes) }}</span>
+    <h2>{{ heading }}</h2>
+    <p v-if="!entries.length" class="muted">Пока нет подтверждённых файлов.</p>
+    <div v-for="entry in entries" :key="entry.id" class="file-row">
+      <strong>{{ entry.kind === 'executed_input' ? 'Исполненный .inp · ' : '' }}{{ entry.relative_path }}</strong>
+      <span v-if="entry.provenance" class="muted">Источник {{ entry.provenance.source_path }} · {{ entry.provenance.source_attempt_uuid }}</span>
+      <span>{{ bytesLabel(entry.size_bytes) }}</span>
       <Button label="Просмотр" text size="small" @click="read(entry)" /><a class="table-link" :href="url(entry.id)" download>Скачать</a>
     </div>
   </div>

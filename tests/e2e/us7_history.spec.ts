@@ -32,7 +32,10 @@ test('shared terminal history archive and confirmed delete', async ({ twoContext
     expect((await alice.request.post(base + '/cancel', { headers, data: { revision: submitted.revision } })).ok()).toBeTruthy()
     await bob.goto(`/jobs/${job.id}`)
     await expect(bob.getByRole('heading', { name: title })).toBeVisible()
-    for (const tab of ['Summary', 'Input', 'Progress', 'Output', 'Files']) await expect(bob.getByRole('link', { name: tab, exact: true })).toBeVisible()
+    await expect(bob.getByRole('link', { name: 'Input', exact: true })).toBeEnabled()
+    for (const tab of ['Summary', 'Progress', 'Output', 'Files']) {
+      await expect(bob.getByRole('link', { name: tab, exact: true })).toBeDisabled()
+    }
     await bob.getByRole('button', { name: 'Архивировать' }).click()
     await expect(bob.getByText('В архиве', { exact: true })).toBeVisible()
     await alice.goto(`/jobs?view=archived&project=${project.id}`)
