@@ -14,6 +14,8 @@ OPT_CYCLE = re.compile(r'GEOMETRY OPTIMIZATION CYCLE\s+(\d+)', re.I)
 OPT_CRITERION = re.compile(rf'^\s*(Energy change|RMS gradient|MAX gradient|RMS step|MAX step)\s+({NUMBER})\s+({NUMBER})\s+(YES|NO)\b', re.I)
 NEB_ITERATION = re.compile(r'^\s*(?:NEB\s+)?ITERATION\s+(\d+)\b', re.I)
 NEB_VALUE = re.compile(rf'^\s*(MAX FORCE|RMS FORCE|BARRIER)\s+({NUMBER})(?:\s+(Eh|eV|kcal/mol))?', re.I)
+NEB_TABLE_HEADER = re.compile(r'^\s*OPTIM\.\s+ITERATION\s+(?:HEI|CI)\s+E\((?:HEI|CI)\)-E\(0\)\s+MAX\(\|FP\|\)\s+RMS\(FP\)')
+NEB_TABLE_ROW = re.compile(rf'^\s*[A-Z][A-Z0-9-]*\s+(\d+)\s+\d+\s+({NUMBER})\s+({NUMBER})\s+({NUMBER})\s+{NUMBER}(?:\s+{NUMBER}\s+{NUMBER})?\s*$')
 SCAN_COORDINATE = re.compile(rf'^\s*SCAN COORDINATE\s+({NUMBER})', re.I)
 IRC_STEP = re.compile(r'\bIRC\s+(?:STEP|ITERATION)\s+(\d+)', re.I)
 MAX_LINE = 1024 * 1024
@@ -63,7 +65,7 @@ class OrcaParser:
             if found.group(2):
                 self.total_points = int(found.group(2))
                 emit('scan_total', self.total_points, 'points')
-        elif 'NEB ITERATIONS' in text:
+        elif 'NEB ITERATIONS' in text or NEB_TABLE_HEADER.match(text):
             self.context, self.stage = 'neb', 'neb'
             self.iteration = None
         elif 'TS OPTIMIZATION' in text:
@@ -103,7 +105,12 @@ class OrcaParser:
             if self.context != 'unknown':
                 self.stage = f'scan:{self.point}/opt' if self.context == 'scan' else self.context
         if self.context == 'neb':
-            if found := NEB_ITERATION.match(text):
+            if found := NEB_TABLE_ROW.match(text):
+                self.iteration = int(found.group(1))
+                emit('neb_barrier', found.group(2), 'Eh')
+                emit('neb_force', found.group(3), 'Eh/bohr')
+                emit('neb_rms_force', found.group(4), 'Eh/bohr')
+            elif found := NEB_ITERATION.match(text):
                 self.iteration = int(found.group(1))
             if found := NEB_VALUE.match(text):
                 key = {'MAX FORCE': 'neb_force', 'RMS FORCE': 'neb_rms_force', 'BARRIER': 'neb_barrier'}[found.group(1)]

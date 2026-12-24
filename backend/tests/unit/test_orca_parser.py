@@ -28,6 +28,38 @@ def test_unknown_version_produces_no_specialized_data():
     assert parser.total_points is None
 
 
+def test_orca_611_neb_ts_reads_the_hei_and_climbing_image_tables():
+    parser = OrcaParser()
+    log = [
+        'Program Version 6.1.1  -  RELEASE   -',
+        'Optim.  Iteration  HEI  E(HEI)-E(0)  max(|Fp|)   RMS(Fp)    dS',
+        'Switch-on CI threshold               0.020000',
+        '   LBFGS     7      4    0.076408    0.018624   0.005127  4.3652',
+        'Optim.  Iteration  CI   E(CI)-E(0)   max(|Fp|)   RMS(Fp)    dS     max(|FCI|)   RMS(FCI)',
+        'Convergence thresholds               0.020000   0.010000            0.002000    0.001000',
+        '   LBFGS     8      4    0.076485    0.021246   0.004967  4.3690    0.068677    0.020785',
+        '   LBFGS    27      4    0.086682    0.003533   0.000758  5.0429    0.000819    0.000310',
+        '***        THE NEB OPTIMIZATION HAS CONVERGED     ***',
+        'PATH SUMMARY',
+        '  1     0.734    -224.80140      5.52       0.00147   0.00033',
+        'TS OPTIMIZATION',
+        'GEOMETRY OPTIMIZATION CYCLE 1',
+        'FINAL SINGLE POINT ENERGY      -224.723524073320',
+    ]
+    samples = [sample for line in log for sample in parser.feed(line)]
+    assert [(sample.iteration, sample.value, sample.unit) for sample in samples if sample.kind == 'neb_barrier'] == [
+        (7, 0.076408, 'Eh'), (8, 0.076485, 'Eh'), (27, 0.086682, 'Eh'),
+    ]
+    assert [(sample.iteration, sample.value) for sample in samples if sample.kind == 'neb_force'] == [
+        (7, 0.018624), (8, 0.021246), (27, 0.003533),
+    ]
+    assert [(sample.iteration, sample.value) for sample in samples if sample.kind == 'neb_rms_force'] == [
+        (7, 0.005127), (8, 0.004967), (27, 0.000758),
+    ]
+    assert all(sample.stage == 'neb' for sample in samples if sample.kind.startswith('neb_'))
+    assert any(sample.kind == 'opt_energy' and sample.stage == 'ts' for sample in samples)
+
+
 def test_large_progress_ingest_flushes_in_bounded_batches(tmp_path):
     from uuid import uuid4
     from orca_server.models.storage import LogStream
