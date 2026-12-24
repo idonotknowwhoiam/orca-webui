@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { onMounted, onBeforeUnmount, ref, watch } from 'vue'
+import { computed, onMounted, onBeforeUnmount, ref, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import Button from 'primevue/button'
 import DataTable from 'primevue/datatable'
@@ -26,6 +26,7 @@ const view = ref(typeof route.query.view === 'string' ? route.query.view : 'all'
 const state = ref<string | null>(typeof route.query.state === 'string' ? route.query.state : null)
 const computer = ref<string | null>(typeof route.query.computer === 'string' ? route.query.computer : null)
 const nodes = ref<Computer[]>([])
+const nodeById = computed(() => new Map(nodes.value.map(node => [node.id, node])))
 const cursor = ref<string | null>(null), nextCursor = ref<string | null>(null)
 const previous = ref<(string | null)[]>([])
 const stateOptions = Object.entries(statusLabels).map(([value, label]) => ({ value, label }))
@@ -73,7 +74,7 @@ watch(() => route.query, query => {
   resetPage()
 })
 onMounted(async () => {
-  try { [projectRows.value, nodes.value] = await Promise.all([allProjects(), computers()]) }
+  try { [projectRows.value, nodes.value] = await Promise.all([allProjects(), computers(undefined, { includeArchived: true })]) }
   catch (cause) { error.value = errorMessage(cause) }
   await poll()
 })
@@ -102,7 +103,10 @@ onBeforeUnmount(() => { stopped = true; controller?.abort(); clearTimeout(timer)
       <Column header="Состояние"><template #body="{ data }"><span class="status" :data-state="data.state">{{ statusLabel(data.state) }}</span></template></Column>
       <Column header="Автор"><template #body="{ data }">{{ data.author.username }}</template></Column>
       <Column header="Создан"><template #body="{ data }">{{ formatDateTime(data.created_at) }}</template></Column>
-      <Column header="Компьютер"><template #body="{ data }"><RouterLink v-if="data.computer_id" class="table-link" :to="`/jobs/queue?computer=${data.computer_id}`">{{ nodes.find(node => node.id === data.computer_id)?.name ?? 'Очередь' }}</RouterLink></template></Column>
+      <Column header="Компьютер"><template #body="{ data }">
+        <span v-if="nodeById.get(data.computer_id)?.archived_at">{{ nodeById.get(data.computer_id)?.name }}</span>
+        <RouterLink v-else-if="data.computer_id" class="table-link" :to="`/jobs/queue?computer=${data.computer_id}`">{{ nodeById.get(data.computer_id)?.name ?? 'Очередь' }}</RouterLink>
+      </template></Column>
       <Column header="Результат"><template #body="{ data }">{{ data.final_metrics?.find((metric: {kind: string}) => metric.kind === 'final_energy')?.value ?? '—' }}<p v-if="data.block_reason" class="muted">{{ data.block_reason.message }}</p></template></Column>
     </DataTable>
     <div class="page-heading" style="margin-top: 14px"><Button label="Назад" severity="secondary" :disabled="!previous.length" @click="prevPage" /><span class="muted">Страница {{ previous.length + 1 }}</span><Button label="Далее" severity="secondary" :disabled="!nextCursor" @click="nextPage" /></div>

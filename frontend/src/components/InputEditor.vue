@@ -49,6 +49,8 @@ const tree = computed(() => {
 })
 const current = computed(() => info.value?.main_input_path)
 const draft = computed(() => info.value !== null && !info.value.frozen)
+const availableNodes = computed(() => nodes.value.filter(node => node.active))
+const selectedNode = computed(() => availableNodes.value.find(node => node.id === selectedComputer.value))
 
 async function refresh() {
   info.value = await getInput(props.job.id)
@@ -124,8 +126,9 @@ async function remove(entry: FileEntry) {
   })
 }
 async function submit() {
-  if (!info.value || !selectedComputer.value || dirty.value || dependencyDirty.value) return
-  await work(async () => { await submitJob(props.job.id, info.value!.revision, selectedComputer.value!) })
+  const node = selectedNode.value
+  if (!info.value || !node || dirty.value || dependencyDirty.value) return
+  await work(async () => { await submitJob(props.job.id, info.value!.revision, node.id) })
 }
 function resumeTransfer(transfer: Transfer) { resume.value = transfer; resumeInput.value?.click() }
 async function resumeFile(event: Event) {
@@ -155,10 +158,10 @@ onBeforeUnmount(() => editor?.destroy())
     <div v-if="draft" class="panel input-actions">
       <div class="field-form">
         <label for="job-computer">Компьютер</label>
-        <Select input-id="job-computer" v-model="selectedComputer" :options="nodes.filter(node => node.active)" option-label="name" option-value="id" placeholder="Выберите компьютер" :disabled="busy" @change="setComputer" />
+        <Select input-id="job-computer" v-model="selectedComputer" :options="availableNodes" option-label="name" option-value="id" placeholder="Выберите компьютер" :disabled="busy" @change="setComputer" />
       </div>
       <div><span class="muted">Основной входной файл</span><p>{{ current || 'Не выбран' }}</p></div>
-      <Button label="Поставить в очередь" :disabled="busy || !current || !selectedComputer || dirty || dependencyDirty || !!info.pending_transfers.length" @click="submit" />
+      <Button label="Поставить в очередь" :disabled="busy || !current || !selectedNode || dirty || dependencyDirty || !!info.pending_transfers.length" @click="submit" />
     </div>
     <div v-if="draft" class="panel file-controls">
       <label class="file-button">Загрузить файлы<input type="file" multiple :disabled="busy" @change="uploadFiles($event)" /></label>

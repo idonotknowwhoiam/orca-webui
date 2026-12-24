@@ -7,7 +7,7 @@ import { retryJob, statusLabel, type Job } from '../api/jobs'
 import type { AttemptDetail } from '../composables/useAttemptPolling'
 import { formatDateTime } from '../dateTime'
 
-const props = defineProps<{ job: Job; attempt: AttemptDetail | null }>()
+const props = defineProps<{ job: Job; attempt: AttemptDetail | null; computerArchived: boolean }>()
 const emit = defineEmits<{ changed: [] }>()
 const busy = ref(false), error = ref('')
 async function cancel() {
@@ -31,7 +31,7 @@ async function retry() {
   <section class="panel summary-panel">
     <div class="page-heading">
       <h2>Состояние расчёта</h2>
-      <Button v-if="job.state === 'interrupted' && !job.archived_at" label="Повторить расчёт" :loading="busy" @click="retry" />
+      <Button v-if="job.state === 'interrupted' && !job.archived_at && !computerArchived" label="Повторить расчёт" :loading="busy" @click="retry" />
       <Button v-else-if="!job.stop_pending && ['queued', 'waiting_dependency', 'blocked', 'preparing', 'running'].includes(job.state)"
         :label="['preparing', 'running'].includes(job.state) ? 'Остановить' : 'Отменить'" severity="danger" outlined :loading="busy" @click="cancel" />
     </div>

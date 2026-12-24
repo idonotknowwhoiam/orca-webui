@@ -6,7 +6,7 @@ import Button from 'primevue/button'
 import Dialog from 'primevue/dialog'
 import { archiveJob, deleteJob, getJob, statusLabel, type Job } from '../api/jobs'
 import { ApiError, errorMessage } from '../api/client'
-import { computers, type Computer } from '../api/computers'
+import { getComputer, type Computer } from '../api/computers'
 import InputEditor from '../components/InputEditor.vue'
 import AttemptSummary from '../components/AttemptSummary.vue'
 import ProgressView from '../components/ProgressView.vue'
@@ -37,7 +37,7 @@ async function refresh() {
   try {
     job.value = await getJob(String(route.params.id), current.signal); error.value = ''
     if (job.value.computer_id) {
-      try { node.value = (await computers(current.signal)).find(item => item.id === job.value?.computer_id) ?? null; nodeError.value = '' }
+      try { node.value = await getComputer(job.value.computer_id, current.signal); nodeError.value = '' }
       catch (cause) { if (!current.signal.aborted) nodeError.value = errorMessage(cause) }
     } else node.value = null
   } catch (cause) { if (!current.signal.aborted) error.value = errorMessage(cause) }
@@ -90,7 +90,7 @@ onBeforeUnmount(() => { stopped = true; controller?.abort(); if (timer) clearTim
       <template #footer><Button label="Отмена" severity="secondary" :disabled="historyBusy" @click="confirmDelete = false" /><Button label="Удалить окончательно" severity="danger" :loading="historyBusy" @click="remove" /></template>
     </Dialog>
     <div v-if="historyError && !confirmDelete" role="alert" class="error-message">{{ historyError }}</div>
-    <p v-if="node" class="muted">{{ node.name }} · {{ node.online ? 'В сети' : 'Нет связи' }} · Последняя связь {{ formatDateTime(node.last_seen_at) }}</p>
+    <p v-if="node" class="muted">{{ node.name }} · {{ node.archived_at ? 'В архиве' : node.online ? 'В сети' : 'Нет связи' }} · Последняя связь {{ formatDateTime(node.last_seen_at) }}</p>
     <div v-if="nodeError" role="status" class="error-message">Сведения о компьютере могут быть устаревшими. {{ nodeError }}</div>
     <div v-if="job.attempts.length" class="attempt-selector">
       <Select v-model="selectedAttempt" :options="job.attempts" option-label="number" option-value="id" placeholder="Последняя попытка" show-clear @change="selectAttempt" />
@@ -101,7 +101,7 @@ onBeforeUnmount(() => { stopped = true; controller?.abort(); if (timer) clearTim
     </nav>
     <div v-if="pollError" class="error-message" role="status">Данные могут быть устаревшими. {{ pollError }}</div>
     <InputEditor v-show="tab === 'input'" :key="job.id" :job="job" @changed="refresh" />
-    <AttemptSummary v-if="tab === 'summary'" :job="job" :attempt="detail" @changed="refresh" />
+    <AttemptSummary v-if="tab === 'summary'" :job="job" :attempt="detail" :computer-archived="Boolean(node?.archived_at)" @changed="refresh" />
     <template v-else-if="tab !== 'input'">
       <div v-if="!attemptId" class="empty-state">Попытка ещё не назначена.</div>
       <ProgressView v-else-if="tab === 'progress'" :progress="progress" :samples="samples" :truncated="samplesTruncated" />
