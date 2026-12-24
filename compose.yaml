@@ -27,7 +27,13 @@ services:
     environment: *orca-environment
     networks: [default, database]
     volumes:
-      - ${ORCA_CONFIG:-./deploy/config.toml}:/run/orca/config.toml:ro
+      - &orca-config
+        type: bind
+        source: ${ORCA_CONFIG:-./deploy/config.toml}
+        target: /run/orca/config.toml
+        read_only: true
+        bind:
+          create_host_path: false
     depends_on:
       db:
         condition: service_healthy
@@ -39,7 +45,7 @@ services:
       ORCA_STATIC_ROOT: /app/static
     networks: [default, database]
     volumes:
-      - ${ORCA_CONFIG:-./deploy/config.toml}:/run/orca/config.toml:ro
+      - *orca-config
       - files:/var/lib/orca-server/files
     depends_on:
       migrate:

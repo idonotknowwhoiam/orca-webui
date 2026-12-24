@@ -26,6 +26,8 @@ sudo orca-server status
 
 Из корня репозитория создать локальную конфигурацию и секреты на основе файлов примера. Серверный CLI config hash-password интерактивно получает пароль и генерирует Argon2id hash, hash-token получает индивидуальный случайный токен и выводит его hash. Исходный токен передаётся ответственному за конкретный компьютер защищённым способом.
 
+Если после предыдущего запуска Compose `deploy/config.toml` оказался пустым каталогом, удалите его командой `rmdir deploy/config.toml` перед копированием файла примера.
+
 ```bash
 cp deploy/.env.example .env
 cp deploy/config.example.toml deploy/config.toml
