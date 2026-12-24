@@ -20,7 +20,6 @@ test('two accounts see the same registered computers and shared project', async 
   await alice.getByRole('button', { name: 'Сохранить' }).click()
   await bob.goto('/projects')
   await bob.getByRole('textbox', { name: 'Поиск проекта' }).fill(project)
-  await bob.getByRole('button', { name: 'Найти' }).click()
   await expect(bob.getByRole('link', { name: project })).toBeVisible()
   for (const page of [alice, bob]) {
     await page.goto('/computers')

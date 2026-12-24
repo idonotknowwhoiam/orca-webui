@@ -44,7 +44,7 @@ export function bytesLabel(bytes: number) {
 export function body(method: string, data: unknown): RequestInit {
   return { method, headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(data) }
 }
-export const projects = (parameters = new URLSearchParams()) => api<Page<Project>>('/projects?' + parameters)
+export const projects = (parameters = new URLSearchParams(), signal?: AbortSignal) => api<Page<Project>>('/projects?' + parameters, { signal })
 export async function allProjects(): Promise<Project[]> {
   const rows: Project[] = []
   let cursor: string | null = null

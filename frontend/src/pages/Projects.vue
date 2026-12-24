@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { onMounted, ref } from 'vue'
+import { onBeforeUnmount, onMounted, ref } from 'vue'
 import Button from 'primevue/button'
 import Dialog from 'primevue/dialog'
 import InputText from 'primevue/inputtext'
@@ -15,18 +15,36 @@ const error = ref('')
 const busy = ref(false)
 const search = ref(''), nextCursor = ref<string | null>(null), cursor = ref<string | null>(null)
 const previous = ref<(string | null)[]>([])
+let searchTimer: ReturnType<typeof setTimeout> | undefined
+let controller: AbortController | undefined
 
 async function refresh() {
+  clearTimeout(searchTimer)
+  controller?.abort()
+  const current = new AbortController()
+  controller = current
   try {
     const query = new URLSearchParams({ limit: '25' })
     if (search.value) query.set('search', search.value)
     if (cursor.value) query.set('cursor', cursor.value)
-    const result = await projects(query)
+    const result = await projects(query, current.signal)
+    if (current.signal.aborted) return
     rows.value = result.items; nextCursor.value = result.next_cursor; error.value = ''
   }
-  catch (cause) { error.value = errorMessage(cause) }
+  catch (cause) { if (!current.signal.aborted) error.value = errorMessage(cause) }
 }
-function resetPage() { cursor.value = null; previous.value = []; void refresh() }
+function resetPagination() {
+  cursor.value = null
+  nextCursor.value = null
+  previous.value = []
+}
+function updateSearch(value: string | undefined) {
+  search.value = value ?? ''
+  clearTimeout(searchTimer)
+  controller?.abort()
+  resetPagination()
+  searchTimer = setTimeout(refresh, 250)
+}
 function nextPage() { if (nextCursor.value) { previous.value.push(cursor.value); cursor.value = nextCursor.value; void refresh() } }
 function prevPage() { if (previous.value.length) { cursor.value = previous.value.pop() ?? null; void refresh() } }
 async function save() {
@@ -35,12 +53,17 @@ async function save() {
   try {
     const created = await createProject(name.value, description.value)
     creating.value = false
-    name.value = ''; description.value = ''; search.value = created.name; cursor.value = null; previous.value = []
+    name.value = ''; description.value = ''; search.value = created.name
+    resetPagination()
     await refresh()
   } catch (cause) { error.value = errorMessage(cause) }
   finally { busy.value = false }
 }
 onMounted(refresh)
+onBeforeUnmount(() => {
+  clearTimeout(searchTimer)
+  controller?.abort()
+})
 </script>
 
 <template>
@@ -48,9 +71,11 @@ onMounted(refresh)
     <h1>Проекты</h1>
     <Button label="Создать проект" @click="creating = true" />
   </header>
-  <form class="search-form" style="margin-bottom: 16px" @submit.prevent="resetPage"><InputText v-model="search" aria-label="Поиск проекта" placeholder="Поиск проекта" /><Button type="submit" label="Найти" severity="secondary" /></form>
+  <div class="search-form" style="margin-bottom: 16px">
+    <InputText :model-value="search" @update:model-value="updateSearch" aria-label="Поиск проекта" placeholder="Поиск проекта" />
+  </div>
   <div v-if="error" role="alert" class="error-message">{{ error }}</div>
-  <div v-if="!rows.length" class="empty-state">Создайте проект для организации расчётов.</div>
+  <div v-if="!rows.length" class="empty-state">{{ search ? 'Проекты не найдены.' : 'Создайте проект для организации расчётов.' }}</div>
   <div v-else class="project-grid">
     <RouterLink v-for="project in rows" :key="project.id" class="panel project-card" :to="{ path: '/jobs', query: { project: project.id } }">
       <h2>{{ project.name }}</h2>
