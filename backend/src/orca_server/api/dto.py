@@ -125,6 +125,7 @@ class ComputerInfo(BaseModel):
     id: UUID
     name: str
     active: bool
+    archived_at: datetime | None
     online: bool
     last_seen_at: datetime | None
     orca_version: str | None

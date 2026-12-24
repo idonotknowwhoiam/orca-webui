@@ -32,7 +32,7 @@ def sync_identities(db: DbSession, settings: Settings) -> None:
     configured_computers = {item.name: item for item in settings.computers}
     for computer in db.scalars(select(Computer).with_for_update()):
         config = configured_computers.pop(computer.name, None)
-        if computer.enrolled:
+        if computer.enrolled or computer.archived_at is not None:
             continue
         computer.active = config is not None
         if config is not None:

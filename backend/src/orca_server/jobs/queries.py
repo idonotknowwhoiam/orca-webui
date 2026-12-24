@@ -16,4 +16,5 @@ def dashboard(db, heartbeat: int) -> dict:
     return {'active_jobs': [job_info(db, job) for job in active_jobs],
             'counts': {'waiting': count(('queued', 'waiting_dependency')), 'blocked': count(('blocked',)), 'completed': count(TERMINAL_STATES)},
             'latest_results': [job_info(db, job) for job in latest],
-            'computers': [computer_info(db, computer, heartbeat) for computer in db.scalars(select(Computer).order_by(Computer.name))]}
+            'computers': [computer_info(db, computer, heartbeat) for computer in db.scalars(
+                select(Computer).where(Computer.archived_at.is_(None)).order_by(Computer.name))]}

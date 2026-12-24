@@ -33,6 +33,7 @@ class Session(Base):
 class Computer(Base):
     __tablename__ = "computers"
     __table_args__ = (
+        CheckConstraint("archived_at IS NULL OR NOT active", name="archived_computer_inactive"),
         CheckConstraint("queue_revision >= 0", name="queue_revision_nonnegative"),
         CheckConstraint("configured_cores > 0", name="positive_cores"),
         CheckConstraint("configured_memory_mib > 0", name="positive_memory"),
@@ -48,6 +49,7 @@ class Computer(Base):
     token_hash: Mapped[str] = mapped_column(String(64), unique=True)
     enrolled: Mapped[bool] = mapped_column(Boolean, default=False, server_default=text("false"))
     active: Mapped[bool] = mapped_column(Boolean, default=True, server_default=text("true"))
+    archived_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
     installation_id: Mapped[UUID | None] = mapped_column(Uuid)
     last_seen_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
     orca_version: Mapped[str | None] = mapped_column(Text)
