@@ -1,0 +1,10 @@
+name: orca-webui-dev
+
+services:
+  db:
+    environment:
+      POSTGRES_DB: orca
+      POSTGRES_USER: orca
+    networks: [default]
+    ports:
+      - "127.0.0.1:55432:5432"

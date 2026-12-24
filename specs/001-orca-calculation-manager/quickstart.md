@@ -49,15 +49,53 @@ curl --fail https://orca.example.org/api/v1/health/ready
 
 Заменить `orca.example.org` реальным адресом сервера. С `tls internal` скопировать корневой сертификат командой `docker compose exec -T proxy cat /data/caddy/pki/authorities/local/root.crt > orca-caddy-root.crt` и добавить `--cacert orca-caddy-root.crt` к вызову `curl`. Готовность 200, миграция завершилась успешно, приложение не принимает трафик до готовности схемы и тома. Порт PostgreSQL доступен только внутри Compose. Открыть браузер, войти двумя пользователями в независимых контекстах (например обычное и приватное окно), проверить отсутствие публичной регистрации и общий Dashboard.
 
-Для разработки frontend, из корня:
+### Локальная разработка
+
+Для работы с интерфейсом и API запустите PostgreSQL в Compose, FastAPI и Vite локально. Vite проксирует `/api` на `127.0.0.1:8000`. Dev-база использует отдельный том и доступна на `127.0.0.1:55432`.
+
+Один раз из корня репозитория создайте локальную конфигурацию. Команда попросит пароль для пользователя `dev`.
 
 ```bash
-uv sync --project backend --locked
+(
+  umask 077
+  set -C
+  mkdir -p local-data/dev/files
+  orca_dev_hash=$(uv run --project backend --locked python -m orca_server.config hash-password) || exit
+  cat > local-data/dev/config.toml <<EOF
+[server]
+public_origin = "http://localhost:5173"
+file_root = "$PWD/local-data/dev/files"
+
+[database]
+url = "postgresql://orca:orca@127.0.0.1:55432/orca"
+
+[[users]]
+username = "dev"
+password_hash = "$orca_dev_hash"
+EOF
+)
+
 npm --prefix frontend ci
-npm --prefix frontend run dev
 ```
 
-Для локального запуска backend вне Compose укажите тестовый `ORCA_DATABASE_URL`, `server.public_origin` и отдельный каталог файлов. Vite проксирует запросы к `/api` на backend. В production статическая сборка входит в образ приложения.
+Запустите базу, миграции и backend в первом терминале:
+
+```bash
+docker compose -f compose.yaml -f compose.dev.yaml up -d --wait db
+export ORCA_CONFIG="$PWD/local-data/dev/config.toml"
+uv run --project backend --locked alembic -c backend/alembic.ini upgrade head
+uv run --project backend --locked uvicorn orca_server.main:app --reload --reload-dir backend/src
+```
+
+Во втором терминале из корня запустите Vite:
+
+```bash
+npm --prefix frontend run dev -- --host localhost --port 5173 --strictPort
+```
+
+Откройте [http://localhost:5173](http://localhost:5173) и войдите как `dev` с выбранным паролем. Для проверки API откройте [страницу готовности](http://localhost:5173/api/v1/health/ready). Здесь адрес браузера задан в `server.public_origin`. Если меняете порт Vite, обновите это значение. Если в терминале экспортированы `ORCA_HOST` или `ORCA_DATABASE_URL` для другого стенда, снимите их перед запуском миграций и backend.
+
+Серверы останавливаются через Ctrl+C. Базу можно остановить командой `docker compose -f compose.yaml -f compose.dev.yaml stop db`, данные в томе сохранятся.
 
 ## 3. Установить и зарегистрировать агентов
 
