@@ -100,14 +100,16 @@ onBeforeUnmount(() => { stopped = true; controller?.abort(); clearTimeout(timer)
       <template #empty>Расчёты не найдены.</template>
       <Column header="Название"><template #body="{ data }"><RouterLink class="table-link" :to="`/jobs/${data.id}`">{{ data.title }}</RouterLink></template></Column>
       <Column field="project_name" header="Проект" />
-      <Column header="Состояние"><template #body="{ data }"><span class="status" :data-state="data.state">{{ statusLabel(data.state) }}</span></template></Column>
+      <Column header="Состояние"><template #body="{ data }">
+        <span class="status" :data-state="data.state">{{ statusLabel(data.state) }}</span>
+        <p v-if="data.block_reason" class="muted">{{ data.block_reason.message }}</p>
+      </template></Column>
       <Column header="Автор"><template #body="{ data }">{{ data.author.username }}</template></Column>
       <Column header="Создан"><template #body="{ data }">{{ formatDateTime(data.created_at) }}</template></Column>
       <Column header="Компьютер"><template #body="{ data }">
         <span v-if="nodeById.get(data.computer_id)?.archived_at">{{ nodeById.get(data.computer_id)?.name }}</span>
         <RouterLink v-else-if="data.computer_id" class="table-link" :to="`/jobs/queue?computer=${data.computer_id}`">{{ nodeById.get(data.computer_id)?.name ?? 'Очередь' }}</RouterLink>
       </template></Column>
-      <Column header="Результат"><template #body="{ data }">{{ data.final_metrics?.find((metric: {kind: string}) => metric.kind === 'final_energy')?.value ?? '—' }}<p v-if="data.block_reason" class="muted">{{ data.block_reason.message }}</p></template></Column>
     </DataTable>
     <div class="page-heading" style="margin-top: 14px"><Button label="Назад" severity="secondary" :disabled="!previous.length" @click="prevPage" /><span class="muted">Страница {{ previous.length + 1 }}</span><Button label="Далее" severity="secondary" :disabled="!nextCursor" @click="nextPage" /></div>
   </div>

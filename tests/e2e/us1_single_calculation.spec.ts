@@ -26,6 +26,8 @@ test('create a calculation, upload nested input, edit and submit', async ({ twoC
     await page.getByLabel('Название проекта').fill(name)
     await page.getByRole('button', { name: 'Сохранить' }).click()
     await page.getByRole('link', { name: new RegExp(name) }).click()
+    await expect(page.getByRole('columnheader', { name: 'Состояние', exact: true })).toBeVisible()
+    await expect(page.getByRole('columnheader', { name: 'Результат', exact: true })).toHaveCount(0)
     await page.getByRole('button', { name: 'Создать расчёт' }).click()
     await page.getByLabel('Название расчёта').fill('Single point')
     await page.getByRole('button', { name: 'Сохранить' }).click()
