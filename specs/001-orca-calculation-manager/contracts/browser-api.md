@@ -26,7 +26,7 @@ JobSummary {id, title, project_id, project_name, author, created_at, state, revi
 
 | Method / path | Request | Success |
 | --- | --- | --- |
-| GET /jobs | project_id?, search?, state?, view?, computer_id?, cursor/limit | 200 paginated JobSummary |
+| GET /jobs | project_id?, search?, state?, view?, computer_id?, sort?, cursor/limit | 200 paginated JobSummary |
 | POST /jobs | {project_id, title} | 201 draft JobDetail, revision, input manifest ID |
 | GET /jobs/{id} | — | 200 JobDetail |
 | PATCH /jobs/{id}/draft | {revision, title?, computer_id?, main_input_path?} | 200 current JobDetail, only draft |
@@ -40,6 +40,8 @@ JobSummary {id, title, project_id, project_name, author, created_at, state, revi
 | DELETE /jobs/{id}/input/files/{entry_id} | {revision} | 200 {revision}; draft only |
 | GET /jobs/{id}/input/files/{entry_id} | file | 200 streaming download, content length and hash |
 | POST /jobs/{id}/submit | {revision, computer_id} | 200 JobDetail, freezes input and dependencies, enqueues |
+
+`sort=created_desc` and `sort=created_asc` order by creation time with a job ID tie-breaker. The jobs table starts with the newest jobs. API callers that omit `sort` keep the existing order by job ID. Pass `next_cursor` back as received with the same sort and filters.
 
 Canonical relative_path stored from root; reject absolute paths, drive prefixes, NUL, backslashes and traversal outside root. folder upload preserves selected root and nested paths, per-file transfer. User can edit selected .inp as text in CodeMirror, saves use a new transfer for same path with current revision. A successful upload complete changes revision once. Duplicate completion receipt for same transfer returns original published revision even after newer edits; refresh draft before the next mutation. Conflicting revision preserves prior file and staged upload and permits explicit revalidation/retry after user conflict resolution. Draft mutations are guarded by Job revision, a concurrent submit prevents late file publication. Input response lists pending_transfers (receiving or complete without published_revision) with the same metadata as the transfer status. After reopening a draft, reselect the identical file (size and SHA-256 match), reuse transfer_id and continue at committed_offset. A complete unpublished transfer can be published after explicit revision revalidation. User may explicitly abandon with confirmation. Abandon revokes further chunks/complete and safely removes staging data; published input entries remain unaffected. Job revision and transfer row coordinate create/abandon/complete/submit. Submit requires valid references and no pending transfer. If another user published the file first, abandon returns 409 and refreshes draft. Main .inp is one selected existing regular file. target_path accepted relative to its parent, normalized inside job directory. Source and target may refer to jobs across projects. 422 details identify relevant file reference, missing dependency, cycle, conflicting target or invalid path.
 

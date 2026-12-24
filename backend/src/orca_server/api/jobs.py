@@ -1,11 +1,13 @@
+from datetime import datetime
 from typing import Literal
 from uuid import UUID
 
 from fastapi import APIRouter, Depends, Query, Request, Response
 from pydantic import BaseModel, Field, model_validator
-from sqlalchemy import select
+from sqlalchemy import select, tuple_
 
 from orca_server.api import dto
+from orca_server.api.errors import ApiError
 from orca_server.auth.dependencies import browser_user
 from orca_server.db import queue_lock
 from orca_server.files.storage import Storage
@@ -42,22 +44,44 @@ class SubmitJob(Revision):
     computer_id: UUID
 
 
+class JobPage(BaseModel):
+    items: list[dto.JobInfo]
+    next_cursor: str | None
+
+
 @router.post("/jobs", status_code=201, response_model=dto.JobInfo, response_model_exclude_unset=True)
 def add_job(data: NewJob, request: Request, user: User = Depends(browser_user)):
     with request.app.state.sessions.begin() as db:
         return job_info(db, create_job(db, user, data.project_id, data.title.strip()))
 
 
-@router.get("/jobs", response_model=dto.Page[dto.JobInfo], response_model_exclude_unset=True)
+@router.get("/jobs", response_model=JobPage, response_model_exclude_unset=True)
 def list_jobs(
-    request: Request, cursor: UUID | None = None, limit: int = Query(50, ge=1, le=200),
+    request: Request, cursor: str | None = Query(None, max_length=100), limit: int = Query(50, ge=1, le=200),
     project_id: UUID | None = None, search: str | None = None, state: str | None = None,
     computer_id: UUID | None = None, view: Literal["all", "queue", "active", "completed", "archived"] = "all",
+    sort: Literal["created_desc", "created_asc"] | None = None,
     _user: User = Depends(browser_user),
 ):
-    query = select(Job).order_by(Job.id).limit(limit + 1)
-    if cursor:
-        query = query.where(Job.id > cursor)
+    query = select(Job).limit(limit + 1)
+    try:
+        if sort is None:
+            query = query.order_by(Job.id)
+            if cursor is not None:
+                query = query.where(Job.id > UUID(cursor))
+        else:
+            newest_first = sort == "created_desc"
+            query = query.order_by(Job.created_at.desc(), Job.id.desc()) if newest_first else query.order_by(Job.created_at, Job.id)
+            if cursor is not None:
+                timestamp, job_id = cursor.split("~", 1)
+                created_at = datetime.fromisoformat(timestamp)
+                if created_at.tzinfo is None:
+                    raise ValueError("Expected timezone in cursor")
+                boundary = (created_at, UUID(job_id))
+                key = tuple_(Job.created_at, Job.id)
+                query = query.where(key < boundary if newest_first else key > boundary)
+    except ValueError:
+        raise ApiError(422, "invalid_cursor", "Invalid jobs cursor") from None
     if project_id:
         query = query.where(Job.project_id == project_id)
     if computer_id:
@@ -75,8 +99,11 @@ def list_jobs(
         query = query.where(Job.state.in_(states[view]))
     with request.app.state.sessions.begin() as db:
         jobs = db.scalars(query).all()
-        return {"items": [job_info(db, job) for job in jobs[:limit]],
-                "next_cursor": jobs[limit - 1].id if len(jobs) > limit else None}
+        next_cursor = None
+        if len(jobs) > limit:
+            last = jobs[limit - 1]
+            next_cursor = str(last.id) if sort is None else f"{last.created_at.isoformat()}~{last.id}"
+        return {"items": [job_info(db, job) for job in jobs[:limit]], "next_cursor": next_cursor}
 
 
 @router.get("/jobs/{job_id}", response_model=dto.JobInfo, response_model_exclude_unset=True)

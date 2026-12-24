@@ -2,7 +2,7 @@
 import { computed, onMounted, onBeforeUnmount, ref, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import Button from 'primevue/button'
-import DataTable from 'primevue/datatable'
+import DataTable, { type DataTableSortEvent } from 'primevue/datatable'
 import Column from 'primevue/column'
 import Dialog from 'primevue/dialog'
 import Select from 'primevue/select'
@@ -25,6 +25,7 @@ const busy = ref(false)
 const view = ref(typeof route.query.view === 'string' ? route.query.view : 'all')
 const state = ref<string | null>(typeof route.query.state === 'string' ? route.query.state : null)
 const computer = ref<string | null>(typeof route.query.computer === 'string' ? route.query.computer : null)
+const sortOrder = ref<-1 | 1>(-1)
 const nodes = ref<Computer[]>([])
 const nodeById = computed(() => new Map(nodes.value.map(node => [node.id, node])))
 const cursor = ref<string | null>(null), nextCursor = ref<string | null>(null)
@@ -41,7 +42,7 @@ async function refresh() {
   const current = new AbortController()
   controller = current
   try {
-    const query = new URLSearchParams({ view: view.value, limit: '25' })
+    const query = new URLSearchParams({ view: view.value, limit: '25', sort: sortOrder.value === -1 ? 'created_desc' : 'created_asc' })
     if (project.value) query.set('project_id', project.value)
     if (search.value) query.set('search', search.value)
     if (state.value) query.set('state', state.value)
@@ -52,9 +53,14 @@ async function refresh() {
     rows.value = result.items; nextCursor.value = result.next_cursor; error.value = ''
   } catch (cause) { if (!current.signal.aborted) error.value = errorMessage(cause) }
 }
-function resetPage() { cursor.value = null; previous.value = []; void refresh() }
-function nextPage() { if (nextCursor.value) { previous.value.push(cursor.value); cursor.value = nextCursor.value; void refresh() } }
-function prevPage() { if (previous.value.length) { cursor.value = previous.value.pop() ?? null; void refresh() } }
+function loadPage(target: string | null) { cursor.value = target; nextCursor.value = null; void refresh() }
+function resetPage() { previous.value = []; loadPage(null) }
+function nextPage() { if (nextCursor.value) { previous.value.push(cursor.value); loadPage(nextCursor.value) } }
+function prevPage() { if (previous.value.length) loadPage(previous.value.pop() ?? null) }
+function sortByCreation(event: DataTableSortEvent) {
+  sortOrder.value = event.sortOrder === 1 ? 1 : -1
+  resetPage()
+}
 async function poll() { await refresh(); if (!stopped) timer = setTimeout(poll, 5000) }
 async function save() {
   if (!selectedProject.value) return
@@ -96,7 +102,7 @@ onBeforeUnmount(() => { stopped = true; controller?.abort(); clearTimeout(timer)
       <Select v-model="computer" :options="nodes" option-label="name" option-value="id" placeholder="Все компьютеры" show-clear @change="resetPage" />
       <form class="search-form" @submit.prevent="resetPage"><InputText v-model="search" placeholder="Поиск по названию" aria-label="Поиск" /><Button type="submit" label="Найти" severity="secondary" /></form>
     </div>
-    <DataTable :value="rows" data-key="id" row-hover>
+    <DataTable :value="rows" data-key="id" row-hover lazy sort-field="created_at" :sort-order="sortOrder" @sort="sortByCreation">
       <template #empty>Расчёты не найдены.</template>
       <Column header="Название"><template #body="{ data }"><RouterLink class="table-link" :to="`/jobs/${data.id}`">{{ data.title }}</RouterLink></template></Column>
       <Column field="project_name" header="Проект" />
@@ -105,7 +111,7 @@ onBeforeUnmount(() => { stopped = true; controller?.abort(); clearTimeout(timer)
         <p v-if="data.block_reason" class="muted">{{ data.block_reason.message }}</p>
       </template></Column>
       <Column header="Автор"><template #body="{ data }">{{ data.author.username }}</template></Column>
-      <Column header="Создан"><template #body="{ data }">{{ formatDateTime(data.created_at) }}</template></Column>
+      <Column field="created_at" header="Создан" sortable><template #body="{ data }">{{ formatDateTime(data.created_at) }}</template></Column>
       <Column header="Компьютер"><template #body="{ data }">
         <span v-if="nodeById.get(data.computer_id)?.archived_at">{{ nodeById.get(data.computer_id)?.name }}</span>
         <RouterLink v-else-if="data.computer_id" class="table-link" :to="`/jobs/queue?computer=${data.computer_id}`">{{ nodeById.get(data.computer_id)?.name ?? 'Очередь' }}</RouterLink>
