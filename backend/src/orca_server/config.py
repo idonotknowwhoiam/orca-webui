@@ -62,30 +62,34 @@ class DatabaseSettings(ConfigModel):
     port: int = Field(default=5432, ge=1, le=65535)
     name: str | None = None
     user: str | None = None
+    password: SecretStr | None = None
     password_file: Path | None = None
 
     @model_validator(mode="after")
     def validate_connection(self):
         if self.url is not None:
-            if any(value is not None for value in (self.host, self.name, self.user, self.password_file)):
-                raise ValueError("choose a database URL or host/user/name/password_file")
+            if any(value is not None for value in (self.host, self.name, self.user, self.password, self.password_file)):
+                raise ValueError("choose a database URL or host/user/name and credentials")
             try:
                 url = make_url(self.url.get_secret_value())
                 if url.drivername not in {"postgresql", "postgresql+psycopg"} or not url.database:
                     raise ValueError
             except Exception:
                 raise ValueError("expected PostgreSQL database URL") from None
-        elif not all((self.host, self.name, self.user, self.password_file)):
-            raise ValueError("missing database connection settings")
+        elif not all((self.host, self.name, self.user)) or (self.password is None) == (self.password_file is None):
+            raise ValueError("database needs connection settings and one password source")
         return self
 
     def connection_url(self) -> URL:
         if self.url is not None:
             return make_url(self.url.get_secret_value()).set(drivername="postgresql+psycopg")
-        try:
-            password = self.password_file.read_text().rstrip("\r\n")
-        except (OSError, UnicodeError):
-            raise ConfigError("Cannot read database password file") from None
+        if self.password is not None:
+            password = self.password.get_secret_value()
+        else:
+            try:
+                password = self.password_file.read_text().rstrip("\r\n")
+            except (OSError, UnicodeError):
+                raise ConfigError("Cannot read database password file") from None
         if not password:
             raise ConfigError("Database password is empty")
         return URL.create(
@@ -157,14 +161,17 @@ def load_settings(path: Path | None = None) -> Settings:
         if isinstance(data.get("server"), dict):
             port = os.environ.get("ORCA_ORIGIN_PORT")
             data["server"]["public_origin"] = f"https://{host}" + (f":{port}" if port else "")
+    database = data.get("database")
     if url := os.environ.get("ORCA_DATABASE_URL"):
         data["database"] = {"url": url}
-    elif "database" not in data and os.environ.get("ORCA_HOST"):
+    elif "ORCA_DB_PASSWORD" in os.environ and (
+        database is None or (isinstance(database, dict) and database.get("host") == "db")
+    ):
         data["database"] = {
             "host": "db",
             "name": os.environ.get("ORCA_DB_NAME", "orca"),
             "user": os.environ.get("ORCA_DB_USER", "orca"),
-            "password_file": "/run/secrets/db_password",
+            "password": os.environ["ORCA_DB_PASSWORD"],
         }
     try:
         settings = Settings.model_validate(data)

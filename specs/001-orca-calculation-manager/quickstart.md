@@ -20,7 +20,7 @@ sudo ./setup server
 sudo orca-server status
 ```
 
-Для нового стенда мастер запросит адрес и учётную запись WebUI, создаст секрет PostgreSQL и запустит Compose. При повторном запуске он использует существующие настройки. Для внутренней CA экспортируйте корневой сертификат командой `sudo orca-server ca > orca-caddy-root.crt`. Доступны `orca-server logs`, `orca-server restart` и `orca-server admin` для команд оператора. При обновлении существующего сервера добавьте `can_enroll_agents = true` в запись `[[users]]` оператора в `deploy/config.toml`, затем запустите `sudo ./setup server`.
+Для нового стенда мастер запросит адрес и учётную запись WebUI и запустит Compose. Для существующего стенда снова запустите `sudo ./setup server`. Мастер применит пароль из Compose к роли в существующей базе и сохранит её данные. Для внутренней CA экспортируйте корневой сертификат командой `sudo orca-server ca > orca-caddy-root.crt`. Доступны `orca-server logs`, `orca-server restart` и `orca-server admin` для команд оператора. Для выдачи кодов существующим пользователем добавьте `can_enroll_agents = true` в его запись `[[users]]` в `deploy/config.toml` перед запуском мастера.
 
 ### Ручная настройка
 
@@ -35,7 +35,7 @@ uv run --project backend python -m orca_server.config hash-password
 uv run --project backend python -m orca_server.config hash-token
 ```
 
-В `config.toml` заполнить записи `users` и `computers`. Для первой установки создать `deploy/secrets/db_password` со случайным значением и правами `0600`. Compose использует внутреннюю базу и роль `orca`. Для обновления сохранить существующий секрет и настройки PostgreSQL. Конфигурация доступна приложению только для чтения. PostgreSQL, файлы и TLS используют постоянные тома.
+В `config.toml` заполнить записи `users` и `computers`. Compose задаёт пароль PostgreSQL и подключает базу к выделенной внутренней сети без публикации порта. Конфигурация доступна приложению только для чтения. PostgreSQL, файлы и TLS используют постоянные тома.
 
 ```bash
 docker compose config --quiet

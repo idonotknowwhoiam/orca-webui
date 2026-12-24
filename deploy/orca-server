@@ -8,7 +8,6 @@ import json
 import os
 from pathlib import Path
 import re
-import secrets
 import subprocess
 import sys
 import tempfile
@@ -25,6 +24,23 @@ def write_new(path, value):
         staged.flush()
         os.fsync(staged.fileno())
         os.link(staged.name, path)
+
+
+def prepare_database():
+    compose("up", "-d", "--wait", "db")
+    # POSTGRES_PASSWORD only sets the role password when PostgreSQL initializes the volume.
+    compose("exec", "-T", "db", "sh", "-ec", r'''
+        export PGUSER="$POSTGRES_USER" PGDATABASE="$POSTGRES_DB" PGPASSWORD="$POSTGRES_PASSWORD"
+        if psql -X -w -h db -c 'SELECT 1' >/dev/null 2>&1; then
+            exit 0
+        fi
+        if ! output=$(printf '%s\n%s\n' "$POSTGRES_PASSWORD" "$POSTGRES_PASSWORD" |
+            psql -X -w -v ON_ERROR_STOP=1 -c '\password' 2>&1); then
+            printf '%s\n' "$output" >&2
+            exit 1
+        fi
+        psql -X -w -h db -c 'SELECT 1' >/dev/null
+    ''')
 
 
 def configure():
@@ -57,18 +73,8 @@ def configure():
     config_path = Path(next(
         entry["source"] for entry in services["app"]["volumes"] if entry["target"] == "/run/orca/config.toml"
     ))
-    password_path = Path(model["secrets"]["db_password"]["file"])
     if config_path.exists() and not config_path.is_file():
         raise ValueError(f"Compose config path must be a file: {config_path}")
-    if not password_path.exists():
-        volume_name = model["volumes"]["db"]["name"]
-        volumes = subprocess.run(
-            ["docker", "volume", "ls", "--quiet", "--filter", f"name={volume_name}"],
-            check=True, text=True, capture_output=True,
-        ).stdout.splitlines()
-        if volume_name in volumes:
-            raise ValueError("Restore the database secret for the existing volume before running setup")
-        write_new(password_path, secrets.token_hex(32) + "\n")
 
     if not config_path.exists():
         username = input("First WebUI username: ").strip()
@@ -89,6 +95,7 @@ def configure():
             f"username = {json.dumps(username, ensure_ascii=False)}\npassword_hash = {json.dumps(password_hash)}\n"
             "can_enroll_agents = true\n"
         ))
+    prepare_database()
     compose("up", "-d", "--build", "--wait")
     print(f"WebUI: https://{host}")
     if services["proxy"]["environment"].get("ORCA_CADDY_TLS") == "tls internal":

@@ -24,7 +24,7 @@ COMPOSE_ENV_FILES=/opt/orca-webui/.env
 
 ## Проверочное восстановление
 
-Скопируйте `deploy/restore-test.env.example` в защищённый локальный файл и задайте тестовые порты на loopback, `ORCA_HOST`, путь к копии `config.toml` и `db_password` из выбранного снимка. Скрипт использует `deploy/restore.compose.yaml` и вычисляет HTTPS origin по адресу и тестовому порту. Сохраните учетные записи и токены в защищённой копии для контролируемой проверки. Рабочие агенты должны продолжать использовать исходный сервер.
+Скопируйте `deploy/restore-test.env.example` в защищённый локальный файл и задайте тестовые порты на loopback, `ORCA_HOST` и путь к копии `config.toml` из выбранного снимка. Скрипт использует `deploy/restore.compose.yaml` и вычисляет HTTPS origin по адресу и тестовому порту. Пароль новой базы берётся из Compose. Рабочие агенты должны продолжать использовать исходный сервер.
 
 ```bash
 export ORCA_RESTORE_PROJECT=orca-restore-test

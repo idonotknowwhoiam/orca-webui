@@ -64,7 +64,6 @@ root = pathlib.Path(sys.argv[1])
 config = json.loads((root / 'compose.json').read_text())
 source = next(v['source'] for v in config['services']['app']['volumes'] if v['target'] == '/run/orca/config.toml')
 shutil.copyfile(source, root / 'config.toml')
-shutil.copyfile(config['secrets']['db_password']['file'], root / 'db_password')
 PY
 cp Dockerfile compose.yaml deploy/Caddyfile "$staging/"
 docker compose images --format json > "$staging/images.json"

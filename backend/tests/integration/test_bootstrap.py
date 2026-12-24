@@ -81,3 +81,23 @@ def test_compose_origin_overrides_legacy_toml(tmp_path, monkeypatch):
     assert load_settings(config).server.public_origin == "https://192.0.2.10:18453"
     monkeypatch.delenv("ORCA_HOST")
     assert load_settings(config).server.public_origin == "https://old.example"
+
+
+def test_compose_database_password_replaces_legacy_file(tmp_path, monkeypatch):
+    config = tmp_path / "config.toml"
+    config.write_text("""
+        users = []
+        [server]
+        public_origin = "https://orca.test"
+        file_root = "/var/lib/orca-server/files"
+        [database]
+        host = "db"
+        name = "orca"
+        user = "orca"
+        password_file = "/unmounted/legacy-secret"
+    """)
+    monkeypatch.delenv("ORCA_DATABASE_URL", raising=False)
+    monkeypatch.setenv("ORCA_DB_PASSWORD", "direct-password")
+    connection = load_settings(config).database.connection_url()
+    assert connection.host == "db"
+    assert connection.password == "direct-password"
