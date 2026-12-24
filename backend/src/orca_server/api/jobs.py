@@ -14,7 +14,7 @@ from orca_server.files.storage import Storage
 from orca_server.jobs.drafts import create_job, get_job, job_info, patch_job, require_draft
 from orca_server.jobs.queue import cancel, move, retry, submit
 from orca_server.models.identity import User
-from orca_server.models.jobs import Job, TERMINAL_STATES, WAITING_STATES
+from orca_server.models.jobs import JOB_STATES, Job, TERMINAL_STATES, WAITING_STATES
 
 router = APIRouter(tags=["jobs"])
 
@@ -89,7 +89,8 @@ def list_jobs(
     if search:
         query = query.where(Job.title.icontains(search, autoescape=True))
     if state:
-        query = query.where(Job.state == state)
+        requested_states = set(state.split(","))
+        query = query.where(Job.state.in_([value for value in JOB_STATES if value in requested_states]))
     query = query.where(Job.archived_at.is_not(None) if view == "archived" else Job.archived_at.is_(None))
     states = {
         "queue": WAITING_STATES, "active": ("preparing", "running", "transferring_results"),

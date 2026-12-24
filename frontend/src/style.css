@@ -79,7 +79,7 @@ h1 { font-size: 1.65rem; letter-spacing: -.035em; margin: 0; }
 .status { display: inline-block; font-size: .8rem; color: #40565d; border-radius: 20px; background: #eef1f2; padding: 6px 10px; white-space: nowrap; }
 .status[data-state="succeeded"] { background: #e1f2e9; color: #19704d; }
 .status[data-state="failed"], .status.failed, .status[data-state="blocked"] { background: #fff0ef; color: #9d2b28; }
-.status[data-state="running"] { background: #def1f8; color: #17627c; }
+.status[data-state="running"], .status[data-state="active"] { background: #def1f8; color: #17627c; }
 .tabs { display: flex; gap: 22px; border-bottom: 1px solid #dbe2e5; margin-bottom: 20px; overflow-x: auto; }
 .tabs a, .tabs [aria-disabled="true"] { color: #556b73; padding: 10px 4px 12px; border-bottom: 2px solid transparent; font-size: .95rem; white-space: nowrap; }
 .tabs [aria-disabled="true"] { color: #687981; opacity: .7; }

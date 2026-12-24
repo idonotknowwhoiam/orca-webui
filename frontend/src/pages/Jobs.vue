@@ -7,12 +7,28 @@ import Column from 'primevue/column'
 import Dialog from 'primevue/dialog'
 import Select from 'primevue/select'
 import InputText from 'primevue/inputtext'
-import { allProjects, computers, createJob, jobs, statusLabel, statusLabels, type Computer, type Job, type Project } from '../api/jobs'
+import { allProjects, computers, createJob, jobs, statusLabel, type Computer, type Job, type Project } from '../api/jobs'
 import { errorMessage } from '../api/client'
 import { formatDateTime } from '../dateTime'
 
 const route = useRoute()
 const router = useRouter()
+const statusGroups = [
+  { value: 'draft', label: 'Черновик', states: ['draft'] },
+  { value: 'queued', label: 'В очереди', states: ['queued', 'waiting_dependency'] },
+  { value: 'active', label: 'В работе', states: ['preparing', 'running', 'transferring_results'] },
+  { value: 'blocked', label: 'Заблокирован', states: ['blocked'] },
+  { value: 'succeeded', label: 'Завершён', states: ['succeeded'] },
+  { value: 'failed', label: 'Ошибка', states: ['failed'] },
+  { value: 'interrupted', label: 'Прерван', states: ['interrupted'] },
+  { value: 'cancelled', label: 'Отменён', states: ['cancelled'] },
+]
+const groupByState = new Map(statusGroups.flatMap(group => group.states.map(state => [state, group] as const)))
+
+function groupFromQuery(value: unknown) {
+  return typeof value === 'string' ? groupByState.get(value)?.value ?? null : null
+}
+
 const rows = ref<Job[]>([])
 const projectRows = ref<Project[]>([])
 const project = ref<string | null>(typeof route.query.project === 'string' ? route.query.project : null)
@@ -23,14 +39,13 @@ const selectedProject = ref<string | null>(project.value)
 const error = ref('')
 const busy = ref(false)
 const view = ref(typeof route.query.view === 'string' ? route.query.view : 'all')
-const state = ref<string | null>(typeof route.query.state === 'string' ? route.query.state : null)
+const statusGroup = ref(groupFromQuery(route.query.state))
 const computer = ref<string | null>(typeof route.query.computer === 'string' ? route.query.computer : null)
 const sortOrder = ref<-1 | 1>(-1)
 const nodes = ref<Computer[]>([])
 const nodeById = computed(() => new Map(nodes.value.map(node => [node.id, node])))
 const cursor = ref<string | null>(null), nextCursor = ref<string | null>(null)
 const previous = ref<(string | null)[]>([])
-const stateOptions = Object.entries(statusLabels).map(([value, label]) => ({ value, label }))
 let timer: ReturnType<typeof setTimeout> | undefined
 let controller: AbortController | undefined
 let stopped = false
@@ -45,7 +60,8 @@ async function refresh() {
     const query = new URLSearchParams({ view: view.value, limit: '25', sort: sortOrder.value === -1 ? 'created_desc' : 'created_asc' })
     if (project.value) query.set('project_id', project.value)
     if (search.value) query.set('search', search.value)
-    if (state.value) query.set('state', state.value)
+    const group = statusGroups.find(item => item.value === statusGroup.value)
+    if (group) query.set('state', group.states.join(','))
     if (computer.value) query.set('computer_id', computer.value)
     if (cursor.value) query.set('cursor', cursor.value)
     const result = await jobs(query, current.signal)
@@ -75,7 +91,7 @@ async function save() {
 watch(() => route.query, query => {
   project.value = typeof query.project === 'string' ? query.project : null
   view.value = typeof query.view === 'string' ? query.view : 'all'
-  state.value = typeof query.state === 'string' ? query.state : null
+  statusGroup.value = groupFromQuery(query.state)
   computer.value = typeof query.computer === 'string' ? query.computer : null
   resetPage()
 })
@@ -98,7 +114,8 @@ onBeforeUnmount(() => { stopped = true; controller?.abort(); clearTimeout(timer)
     <div class="filter-bar">
       <Select v-model="project" :options="projectRows" option-label="name" option-value="id" placeholder="Все проекты" show-clear @change="resetPage" />
       <Select v-model="view" :options="views" option-label="label" option-value="value" @change="resetPage" />
-      <Select v-model="state" :options="stateOptions" option-label="label" option-value="value" placeholder="Все состояния" show-clear @change="resetPage" />
+      <Select v-model="statusGroup" :options="statusGroups" option-label="label" option-value="value"
+        aria-label="Состояние расчёта" placeholder="Все состояния" show-clear @change="resetPage" />
       <Select v-model="computer" :options="nodes" option-label="name" option-value="id" placeholder="Все компьютеры" show-clear @change="resetPage" />
       <form class="search-form" @submit.prevent="resetPage"><InputText v-model="search" placeholder="Поиск по названию" aria-label="Поиск" /><Button type="submit" label="Найти" severity="secondary" /></form>
     </div>
@@ -107,7 +124,10 @@ onBeforeUnmount(() => { stopped = true; controller?.abort(); clearTimeout(timer)
       <Column header="Название"><template #body="{ data }"><RouterLink class="table-link" :to="`/jobs/${data.id}`">{{ data.title }}</RouterLink></template></Column>
       <Column field="project_name" header="Проект" />
       <Column header="Состояние"><template #body="{ data }">
-        <span class="status" :data-state="data.state">{{ statusLabel(data.state) }}</span>
+        <span class="status" :data-state="groupByState.get(data.state)?.value ?? data.state">
+          {{ groupByState.get(data.state)?.label ?? statusLabel(data.state) }}
+        </span>
+        <div v-if="data.state === 'transferring_results'" class="muted">{{ statusLabel(data.state) }}</div>
         <p v-if="data.block_reason" class="muted">{{ data.block_reason.message }}</p>
       </template></Column>
       <Column header="Автор"><template #body="{ data }">{{ data.author.username }}</template></Column>
