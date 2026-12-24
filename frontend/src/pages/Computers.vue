@@ -8,6 +8,7 @@ import ProgressBar from 'primevue/progressbar'
 import { computers, issueEnrollment, type Computer } from '../api/computers'
 import { bytesLabel, statusLabel } from '../api/jobs'
 import { ApiError, errorMessage, session } from '../api/client'
+import { formatDateTime, formatTime } from '../dateTime'
 
 const rows = ref<Computer[]>([])
 const error = ref('')
@@ -38,7 +39,6 @@ onBeforeUnmount(() => { mounted = false; controller?.abort(); clearTimeout(timer
 
 const bytes = (value: number | null) => value === null ? '—' : bytesLabel(value)
 const percent = (used: number | null, total: number | null) => used !== null && total ? Math.round(100 * used / total) : null
-const date = (value: string | null) => value ? new Date(value).toLocaleString() : '—'
 
 async function createEnrollment() {
   enrollmentBusy.value = true
@@ -63,7 +63,7 @@ function resetEnrollment() {
 <template>
   <header class="page-header page-heading">
     <h1>Компьютеры</h1>
-    <span v-if="lastUpdate" class="muted">Обновлено {{ lastUpdate.toLocaleTimeString() }}</span>
+    <span v-if="lastUpdate" class="muted">Обновлено {{ formatTime(lastUpdate) }}</span>
     <Button v-if="session?.user.can_enroll_agents" label="Добавить узел" @click="enrollmentOpen = true" />
   </header>
   <Dialog v-model:visible="enrollmentOpen" modal header="Добавить узел" :closable="!enrollmentBusy"
@@ -78,7 +78,7 @@ function resetEnrollment() {
       <p>На вычислительном узле запустите <code>sudo ./setup agent</code> и введите этот код.</p>
       <label for="enrollment-code">Одноразовый код</label>
       <InputText id="enrollment-code" :model-value="enrollment.code" readonly />
-      <span class="muted">Действует до {{ date(enrollment.expires_at) }}</span>
+      <span class="muted">Действует до {{ formatDateTime(enrollment.expires_at) }}</span>
       <Button label="Готово" @click="enrollmentOpen = false" />
     </div>
   </Dialog>
@@ -95,8 +95,8 @@ function resetEnrollment() {
         <dl class="details-grid">
           <div><dt>ORCA</dt><dd>{{ node.orca_version ?? '—' }}</dd></div>
           <div><dt>Выделено</dt><dd>{{ node.configured_cores ?? '—' }} ядер · {{ node.configured_memory_mib === null ? '—' : `${node.configured_memory_mib} МиБ` }}</dd></div>
-          <div><dt>Последняя связь</dt><dd>{{ date(node.last_seen_at) }}</dd></div>
-          <div><dt>Замер ресурсов</dt><dd>{{ date(node.observed_at) }}</dd></div>
+          <div><dt>Последняя связь</dt><dd>{{ formatDateTime(node.last_seen_at) }}</dd></div>
+          <div><dt>Замер ресурсов</dt><dd>{{ formatDateTime(node.observed_at) }}</dd></div>
         </dl>
         <div class="resource">
           <span>CPU (все логические процессоры)</span><strong>{{ node.cpu_pct === null ? '—' : `${node.cpu_pct.toFixed(1)}%` }}</strong>

@@ -5,6 +5,7 @@ import { cancelJob } from '../api/queues'
 import { errorMessage } from '../api/client'
 import { retryJob, statusLabel, type Job } from '../api/jobs'
 import type { AttemptDetail } from '../composables/useAttemptPolling'
+import { formatDateTime } from '../dateTime'
 
 const props = defineProps<{ job: Job; attempt: AttemptDetail | null }>()
 const emit = defineEmits<{ changed: [] }>()
@@ -42,7 +43,7 @@ async function retry() {
       <div v-if="job.queue_position !== null"><dt>Позиция в очереди</dt><dd>{{ job.queue_position }}</dd></div>
       <div><dt>Основной файл</dt><dd>{{ job.main_input_path ?? 'Не выбран' }}</dd></div>
       <div><dt>Автор</dt><dd>{{ job.author.username }}</dd></div>
-      <div><dt>Создан</dt><dd>{{ new Date(job.created_at).toLocaleString() }}</dd></div>
+      <div><dt>Создан</dt><dd>{{ formatDateTime(job.created_at) }}</dd></div>
       <template v-if="attempt">
         <div><dt>Попытка</dt><dd>№ {{ attempt.number }} · {{ statusLabel(attempt.state) }}</dd></div>
         <div><dt>ORCA</dt><dd>{{ attempt.orca_version ?? 'Не определена' }}</dd></div>

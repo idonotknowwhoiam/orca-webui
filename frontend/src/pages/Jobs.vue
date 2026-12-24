@@ -9,6 +9,7 @@ import Select from 'primevue/select'
 import InputText from 'primevue/inputtext'
 import { allProjects, computers, createJob, jobs, statusLabel, statusLabels, type Computer, type Job, type Project } from '../api/jobs'
 import { errorMessage } from '../api/client'
+import { formatDateTime } from '../dateTime'
 
 const route = useRoute()
 const router = useRouter()
@@ -100,7 +101,7 @@ onBeforeUnmount(() => { stopped = true; controller?.abort(); clearTimeout(timer)
       <Column field="project_name" header="Проект" />
       <Column header="Состояние"><template #body="{ data }"><span class="status" :data-state="data.state">{{ statusLabel(data.state) }}</span></template></Column>
       <Column header="Автор"><template #body="{ data }">{{ data.author.username }}</template></Column>
-      <Column header="Создан"><template #body="{ data }">{{ new Date(data.created_at).toLocaleString() }}</template></Column>
+      <Column header="Создан"><template #body="{ data }">{{ formatDateTime(data.created_at) }}</template></Column>
       <Column header="Компьютер"><template #body="{ data }"><RouterLink v-if="data.computer_id" class="table-link" :to="`/jobs/queue?computer=${data.computer_id}`">{{ nodes.find(node => node.id === data.computer_id)?.name ?? 'Очередь' }}</RouterLink></template></Column>
       <Column header="Результат"><template #body="{ data }">{{ data.final_metrics?.find((metric: {kind: string}) => metric.kind === 'final_energy')?.value ?? '—' }}<p v-if="data.block_reason" class="muted">{{ data.block_reason.message }}</p></template></Column>
     </DataTable>

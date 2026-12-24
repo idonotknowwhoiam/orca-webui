@@ -10,6 +10,7 @@ import { computers, type Computer } from '../api/computers'
 import { getJob, statusLabel, type Job } from '../api/jobs'
 import { cancelJob, getQueue, moveJob, orderQueue, pauseQueue, type Queue } from '../api/queues'
 import { errorMessage } from '../api/client'
+import { formatTime } from '../dateTime'
 
 const route = useRoute()
 const nodes = ref<Computer[]>([])
@@ -95,7 +96,7 @@ onBeforeUnmount(() => { stopped = true; clearTimeout(timer); controller?.abort()
   <header class="page-header page-heading">
     <h1>Очереди</h1>
     <RouterLink v-if="selected" class="table-link" to="/jobs/queue">Все компьютеры</RouterLink>
-    <span v-if="lastUpdated" class="muted">Обновлено {{ lastUpdated.toLocaleTimeString() }}</span>
+    <span v-if="lastUpdated" class="muted">Обновлено {{ formatTime(lastUpdated) }}</span>
   </header>
   <div v-if="error" role="alert" class="error-message">{{ error }}</div>
   <section v-for="node in visibleNodes" :key="node.id" class="panel" :aria-label="node.name">

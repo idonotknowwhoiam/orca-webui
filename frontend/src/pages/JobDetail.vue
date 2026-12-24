@@ -13,6 +13,7 @@ import ProgressView from '../components/ProgressView.vue'
 import OutputView from '../components/OutputView.vue'
 import AttemptFiles from '../components/AttemptFiles.vue'
 import { useAttemptPolling } from '../composables/useAttemptPolling'
+import { formatDateTime, formatTime } from '../dateTime'
 
 const route = useRoute(), router = useRouter()
 const job = ref<Job | null>(null), error = ref('')
@@ -89,11 +90,11 @@ onBeforeUnmount(() => { stopped = true; controller?.abort(); if (timer) clearTim
       <template #footer><Button label="Отмена" severity="secondary" :disabled="historyBusy" @click="confirmDelete = false" /><Button label="Удалить окончательно" severity="danger" :loading="historyBusy" @click="remove" /></template>
     </Dialog>
     <div v-if="historyError && !confirmDelete" role="alert" class="error-message">{{ historyError }}</div>
-    <p v-if="node" class="muted">{{ node.name }} · {{ node.online ? 'В сети' : 'Нет связи' }} · Последняя связь {{ node.last_seen_at ? new Date(node.last_seen_at).toLocaleString() : '—' }}</p>
+    <p v-if="node" class="muted">{{ node.name }} · {{ node.online ? 'В сети' : 'Нет связи' }} · Последняя связь {{ formatDateTime(node.last_seen_at) }}</p>
     <div v-if="nodeError" role="status" class="error-message">Сведения о компьютере могут быть устаревшими. {{ nodeError }}</div>
     <div v-if="job.attempts.length" class="attempt-selector">
       <Select v-model="selectedAttempt" :options="job.attempts" option-label="number" option-value="id" placeholder="Последняя попытка" show-clear @change="selectAttempt" />
-      <small v-if="lastUpdate">Обновлено {{ lastUpdate.toLocaleTimeString() }}</small>
+      <small v-if="lastUpdate">Обновлено {{ formatTime(lastUpdate) }}</small>
     </div>
     <nav class="tabs" aria-label="Данные расчёта">
       <RouterLink v-for="item in tabs" :key="item.id" :to="{ query: { ...route.query, tab: item.id } }" :class="{ selected: tab === item.id }">{{ item.label }}</RouterLink>
