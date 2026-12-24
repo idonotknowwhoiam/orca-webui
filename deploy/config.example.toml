@@ -1,5 +1,5 @@
 # For public HTTPS, set ORCA_HOST to a public DNS name in Compose.
-# For a private DNS name, set ORCA_CADDY_TLS="tls internal" in the Compose environment
+# For an IPv4 address or private DNS name, set ORCA_CADDY_TLS="tls internal" in the Compose environment
 # and install the Caddy CA on agents and browsers.
 [server]
 public_origin = "https://orca.example.org"

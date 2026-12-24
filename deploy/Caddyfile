@@ -1,3 +1,8 @@
+{
+	# IP clients omit SNI and the container's local address differs from ORCA_HOST.
+	default_sni {$ORCA_HOST}
+}
+
 {$ORCA_HOST} {
 	{$ORCA_CADDY_TLS}
 	reverse_proxy app:8000
