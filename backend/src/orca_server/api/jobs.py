@@ -8,13 +8,14 @@ from sqlalchemy import select, tuple_
 
 from orca_server.api import dto
 from orca_server.api.errors import ApiError
+from orca_server.api.projects import project_tree, tree_project
 from orca_server.auth.dependencies import browser_user
 from orca_server.db import queue_lock
 from orca_server.files.storage import Storage
 from orca_server.jobs.drafts import create_job, get_job, job_info, patch_job, require_draft
 from orca_server.jobs.queue import cancel, move, retry, submit
 from orca_server.models.identity import User
-from orca_server.models.jobs import JOB_STATES, Job, TERMINAL_STATES, WAITING_STATES
+from orca_server.models.jobs import JOB_STATES, Job, Project, TERMINAL_STATES, WAITING_STATES
 
 router = APIRouter(tags=["jobs"])
 
@@ -52,6 +53,15 @@ class JobPage(BaseModel):
 @router.post("/jobs", status_code=201, response_model=dto.JobInfo, response_model_exclude_unset=True)
 def add_job(data: NewJob, request: Request, user: User = Depends(browser_user)):
     with request.app.state.sessions.begin() as db:
+        entry = tree_project(project_tree(request, db), data.project_id)
+        if entry and entry.archived:
+            raise ApiError(409, "project_archived", "Select a project in the working tree")
+        if entry and db.get(Project, entry.id) is None:
+            record = entry.record
+            db.add(Project(id=entry.id, name=entry.name, description=record.description,
+                           created_by=record.author.id if record.author and db.get(User, record.author.id) else user.id,
+                           created_at=record.created_at))
+            db.flush()
         return job_info(db, create_job(db, user, data.project_id, data.title.strip()))
 
 

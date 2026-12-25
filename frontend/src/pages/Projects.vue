@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { onBeforeUnmount, onMounted, ref } from 'vue'
+import { computed, onBeforeUnmount, onMounted, ref } from 'vue'
 import Button from 'primevue/button'
 import Dialog from 'primevue/dialog'
 import InputText from 'primevue/inputtext'
@@ -15,6 +15,8 @@ const error = ref('')
 const busy = ref(false)
 const search = ref(''), nextCursor = ref<string | null>(null), cursor = ref<string | null>(null)
 const previous = ref<(string | null)[]>([])
+const ancestors = ref<Project[]>([])
+const parent = computed(() => ancestors.value.at(-1))
 let searchTimer: ReturnType<typeof setTimeout> | undefined
 let controller: AbortController | undefined
 
@@ -25,6 +27,7 @@ async function refresh() {
   controller = current
   try {
     const query = new URLSearchParams({ limit: '25' })
+    if (parent.value) query.set('parent_id', parent.value.id)
     if (search.value) query.set('search', search.value)
     if (cursor.value) query.set('cursor', cursor.value)
     const result = await projects(query, current.signal)
@@ -37,6 +40,18 @@ function resetPagination() {
   cursor.value = null
   nextCursor.value = null
   previous.value = []
+}
+function openProject(project: Project) {
+  ancestors.value.push(project)
+  search.value = ''
+  resetPagination()
+  void refresh()
+}
+function openAncestor(depth: number) {
+  ancestors.value = ancestors.value.slice(0, depth)
+  search.value = ''
+  resetPagination()
+  void refresh()
 }
 function updateSearch(value: string | undefined) {
   search.value = value ?? ''
@@ -51,7 +66,7 @@ async function save() {
   busy.value = true
   error.value = ''
   try {
-    const created = await createProject(name.value, description.value)
+    const created = await createProject(name.value, description.value, parent.value?.id)
     creating.value = false
     name.value = ''; description.value = ''; search.value = created.name
     resetPagination()
@@ -71,17 +86,23 @@ onBeforeUnmount(() => {
     <h1>Проекты</h1>
     <Button label="Создать проект" @click="creating = true" />
   </header>
+  <nav v-if="parent" aria-label="Путь проекта">
+    <Button label="Все проекты" text @click="openAncestor(0)" />
+    <Button v-for="(project, index) in ancestors" :key="project.id" :label="project.name" text
+      :disabled="index === ancestors.length - 1" @click="openAncestor(index + 1)" />
+  </nav>
   <div class="search-form" style="margin-bottom: 16px">
     <InputText :model-value="search" @update:model-value="updateSearch" aria-label="Поиск проекта" placeholder="Поиск проекта" />
   </div>
   <div v-if="error" role="alert" class="error-message">{{ error }}</div>
   <div v-if="!rows.length" class="empty-state">{{ search ? 'Проекты не найдены.' : 'Создайте проект для организации расчётов.' }}</div>
   <div v-else class="project-grid">
-    <RouterLink v-for="project in rows" :key="project.id" class="panel project-card" :to="{ path: '/jobs', query: { project: project.id } }">
-      <h2>{{ project.name }}</h2>
+    <article v-for="project in rows" :key="project.id" class="panel project-card">
+      <RouterLink :to="{ path: '/jobs', query: { project: project.id } }"><h2>{{ project.name }}</h2></RouterLink>
       <p v-if="project.description">{{ project.description }}</p>
       <span class="muted">{{ project.job_count }} расчётов</span>
-    </RouterLink>
+      <Button v-if="project.relative_path" label="Подпроекты" :aria-label="'Подпроекты ' + project.name" text @click="openProject(project)" />
+    </article>
   </div>
   <div v-if="nextCursor || previous.length" class="page-heading"><Button label="Назад" severity="secondary" :disabled="!previous.length" @click="prevPage" /><span class="muted">Страница {{ previous.length + 1 }}</span><Button label="Далее" :disabled="!nextCursor" severity="secondary" @click="nextPage" /></div>
   <Dialog v-model:visible="creating" header="Новый проект" modal :style="{ width: 'min(92vw, 440px)' }">

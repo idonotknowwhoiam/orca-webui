@@ -33,9 +33,13 @@ class ProjectInfo(BaseModel):
     id: UUID
     name: str
     description: str | None
-    created_by: UUID
-    created_at: datetime
+    created_by: UUID | None
+    created_at: datetime | None
     job_count: int
+    parent_id: UUID | None = None
+    relative_path: str | None = None
+    archived: bool = False
+    revision: int = 0
 
 
 class Resources(BaseModel):

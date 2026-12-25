@@ -78,14 +78,6 @@ def touch_job(job: Job) -> None:
     job.updated_at = utcnow()
 
 
-def create_project(db: Session, user: User, name: str, description: str | None) -> Project:
-    project = Project(name=name, description=description, created_by=user.id)
-    db.add(project)
-    db.flush()
-    audit(db, user.id, "project", project.id, "create")
-    return project
-
-
 def create_job(db: Session, user: User, project_id: UUID, title: str) -> Job:
     get_project(db, project_id)
     job = Job(project_id=project_id, author_id=user.id, title=title)

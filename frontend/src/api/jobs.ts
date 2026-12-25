@@ -4,7 +4,14 @@ export interface Page<T> {
   items: T[]
   next_cursor: string | null
 }
-export interface Project { id: string; name: string; description: string | null; job_count: number }
+export interface Project {
+  id: string
+  name: string
+  description: string | null
+  job_count: number
+  parent_id?: string | null
+  relative_path?: string | null
+}
 export { computers, type Computer } from './computers'
 export interface DependencyItem { source_job_id: string; source_path: string; target_path: string }
 export interface Dependency extends Omit<DependencyItem, 'source_job_id'> { id: string; source_job_id: string | null; source_job_uuid: string; source_job_label: string; canonical_target_path: string }
@@ -47,19 +54,27 @@ export function body(method: string, data: unknown): RequestInit {
 export const projects = (parameters = new URLSearchParams(), signal?: AbortSignal) => api<Page<Project>>('/projects?' + parameters, { signal })
 export async function allProjects(): Promise<Project[]> {
   const rows: Project[] = []
-  let cursor: string | null = null
-  do {
-    const query = new URLSearchParams({ limit: '200' })
-    if (cursor) query.set('cursor', cursor)
-    const result = await projects(query)
-    rows.push(...result.items); cursor = result.next_cursor
-  } while (cursor)
+  const pending: (string | null)[] = [null]
+  while (pending.length) {
+    const parent = pending.pop()
+    let cursor: string | null = null
+    do {
+      const query = new URLSearchParams({ limit: '200' })
+      if (parent) query.set('parent_id', parent)
+      if (cursor) query.set('cursor', cursor)
+      const result = await projects(query)
+      rows.push(...result.items)
+      pending.push(...result.items.filter(project => project.relative_path).map(project => project.id))
+      cursor = result.next_cursor
+    } while (cursor)
+  }
   return rows
 }
 export const jobs = (parameters = new URLSearchParams(), signal?: AbortSignal) => api<Page<Job>>('/jobs?' + parameters, { signal })
 export const getJob = (id: string, signal?: AbortSignal) => api<Job>(`/jobs/${id}`, { signal })
 export const getInput = (id: string) => api<InputInfo>(`/jobs/${id}/input`)
-export const createProject = (name: string, description: string) => api<Project>('/projects', body('POST', { name, description }))
+export const createProject = (name: string, description: string, parent_id?: string) =>
+  api<Project>('/projects', body('POST', { name, description, parent_id }))
 export const createJob = (project_id: string, title: string) => api<Job>('/jobs', body('POST', { project_id, title }))
 export const patchDraft = (id: string, revision: number, values: Partial<Pick<Job, 'title'|'computer_id'|'main_input_path'>>) =>
   api<Job>(`/jobs/${id}/draft`, body('PATCH', { revision, ...values }))

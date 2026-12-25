@@ -14,7 +14,7 @@ def authenticated(client):
 
 
 def create_draft(client, headers):
-    project = client.post("/api/v1/projects", headers=headers, json={"name": "Study", "description": "SCF"})
+    project = client.post("/api/v1/projects", headers=headers, json={"name": f"Study {uuid4()}", "description": "SCF"})
     assert project.status_code == 201, project.text
     job = client.post("/api/v1/jobs", headers=headers, json={"project_id": project.json()["id"], "title": "Single point"})
     assert job.status_code == 201, job.text
@@ -131,3 +131,24 @@ def test_submit_missing_reference_and_checksum_conflict(migrated, api_client):
         assert result.status_code == 422
         assert result.json()["code"] == "missing_input_reference"
         assert client.get(base).json()["state"] == "draft"
+
+
+def test_nested_project_api_refreshes_the_filesystem_tree(migrated, api_client):
+    with api_client(create_app(migrated)) as client:
+        headers = authenticated(client)
+        root = client.post("/api/v1/projects", headers=headers, json={"name": "Study"}).json()
+        response = client.post("/api/v1/projects", headers=headers, json={"name": "Series", "parent_id": root["id"]})
+        assert response.status_code == 201
+        child = response.json()
+        assert child["parent_id"] == root["id"]
+        assert child["relative_path"] == "Study/Series"
+        assert child["revision"] == 0
+        assert client.post("/api/v1/projects", headers=headers, json={"name": "Series", "parent_id": root["id"]}).status_code == 409
+        assert (migrated.server.file_root / "projects/Study/Series/.orca-project.json").is_file()
+        (migrated.server.file_root / "projects/Study/External").mkdir()
+        children = client.get("/api/v1/projects", params={"parent_id": root["id"]}).json()["items"]
+        assert {item["name"] for item in children} == {"Series", "External"}
+        assert [item["id"] for item in client.get("/api/v1/projects").json()["items"]] == [root["id"]]
+    with api_client(create_app(migrated)) as client:
+        authenticated(client)
+        assert client.get(f"/api/v1/projects/{child['id']}").json() == child
