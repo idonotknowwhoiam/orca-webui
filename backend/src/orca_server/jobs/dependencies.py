@@ -1,14 +1,16 @@
 """Dependency graph and readiness. Mutations run under the scheduler lock."""
 from collections import defaultdict
 from dataclasses import dataclass
-from uuid import UUID
+from pathlib import Path
+from uuid import UUID, uuid4
 
 from sqlalchemy import delete, select
 from sqlalchemy.orm import Session
 
 from orca_server.api.errors import ApiError
-from orca_server.files.manifests import entries
-from orca_server.files.metadata import AttemptRecord, DependencyRecord, JobRecord, ResultFile
+from orca_server.db import utcnow
+from orca_server.files.manifests import draft_files, entries
+from orca_server.files.metadata import JOB_RECORD, AttemptRecord, Author, DependencyRecord, HistoryEntry, JobRecord, ResultFile, revise, save_record
 from orca_server.files.paths import PathError, canonical_path, input_path, resolve_reference, validate_tree
 from orca_server.files.tree import TreeEntry, TreeIndex
 from orca_server.jobs.audit import audit
@@ -60,6 +62,62 @@ def tree_dependency_target(main_input: str, target: str) -> str:
         return input_path(resolve_reference(main_input, target))
     except PathError as exc:
         raise ApiError(422, "unsafe_path", str(exc), {"relative_path": target}) from exc
+
+
+def retarget_dependencies(root: Path, entry: TreeEntry, main_input: str | None,
+                          declarations: tuple[DependencyRecord, ...]) -> tuple[DependencyRecord, ...]:
+    if not declarations:
+        return ()
+    if not main_input:
+        raise ApiError(422, "main_input_required", "Select the main input before declaring dependencies")
+    resolved = tuple(DependencyRecord.model_validate({
+        **item.model_dump(),
+        "target_path": tree_dependency_target(main_input, item.declared_target_path) if item.declared_target_path else item.target_path,
+    }) for item in declarations)
+    paths = [file.relative_path for file in draft_files(root, entry.path)]
+    try:
+        validate_tree([*paths, *(item.target_path for item in resolved)])
+    except PathError as exc:
+        raise ApiError(422, "dependency_path_conflict", str(exc)) from exc
+    return resolved
+
+
+def replace_tree_dependencies(root: Path, index: TreeIndex, entry: TreeEntry, user: User, revision: int, proposed) -> JobRecord:
+    job = entry.record
+    if job.status != "draft" or entry.archived or job.revision != revision:
+        raise ApiError(409, "job_conflict", "Job is frozen or its revision changed", {"revision": job.revision})
+    declarations = []
+    for data in proposed:
+        source = index.get(data.source_job_id)
+        if source is None or not isinstance(source.record, JobRecord):
+            raise ApiError(422, "dependency_source_missing", "Select an existing filesystem calculation")
+        try:
+            path = canonical_path(data.source_path)
+        except PathError as exc:
+            raise ApiError(422, "unsafe_path", str(exc)) from exc
+        if job.main_input_path is None:
+            raise ApiError(422, "main_input_required", "Select the main input before declaring dependencies")
+        target = tree_dependency_target(job.main_input_path, data.target_path)
+        declarations.append(DependencyRecord(id=uuid4(), source_job_id=source.id, source_path=path,
+                                             target_path=target, declared_target_path=data.target_path))
+    pending = [item.source_job_id for item in declarations]
+    visited = set()
+    while pending:
+        candidate = pending.pop()
+        if candidate == job.id:
+            raise ApiError(422, "dependency_cycle", "Dependencies would create a cycle")
+        if candidate not in visited:
+            visited.add(candidate)
+            source = index.get(candidate)
+            if source and isinstance(source.record, JobRecord):
+                pending.extend(item.source_job_id for item in source.record.dependencies)
+    resolved = retarget_dependencies(root, entry, job.main_input_path, tuple(declarations))
+    now = utcnow()
+    saved = revise(job, dependencies=resolved, updated_at=now, history=(*job.history, HistoryEntry(
+        action="replace_dependencies", at=now, actor=Author(id=user.id, username=user.username),
+    )))
+    save_record(root, f"{entry.path}/{JOB_RECORD}", saved, expected_revision=revision)
+    return saved
 
 
 def dependencies(db: Session, job_id: UUID) -> list[Dependency]:
@@ -203,3 +261,47 @@ def refresh_dependents(db: Session, source_id: UUID) -> None:
 def unfinished_dependents(db: Session, source_id: UUID) -> list[UUID]:
     return list(db.scalars(select(Job.id).join(Dependency, Dependency.target_job_id == Job.id)
                           .where(Dependency.source_job_id == source_id, Job.state.not_in(TERMINAL_STATES)).distinct()))
+
+
+def tree_readiness(index: TreeIndex, job: JobRecord) -> tuple[str, dict | None]:
+    if job.manifest and job.manifest.ready:
+        return "queued", None
+    pending = None
+    for dependency in job.dependencies:
+        try:
+            resolve_tree_dependency(index, dependency)
+        except ApiError as exc:
+            detail = {"source_job_id": str(dependency.source_job_id), "source_path": dependency.source_path,
+                      "code": exc.code, "message": f"{dependency.source_path}: {exc.message}"}
+            if exc.code != "source_pending":
+                return "blocked", detail
+            pending = pending or detail
+    return ("waiting_dependency", pending) if pending else ("queued", None)
+
+
+def tree_dependents(index: TreeIndex, source_ids) -> tuple[TreeEntry, ...]:
+    return tuple(entry for entry in index.entries.values()
+                 if isinstance(entry.record, JobRecord) and entry.record.status not in TERMINAL_STATES
+                 and any(item.source_job_id in source_ids for item in entry.record.dependencies))
+
+
+def refresh_tree_dependents(db, root: Path, volume_id: UUID, source_id: UUID) -> None:
+    from orca_server.files.tree import scan_tree
+    from orca_server.models.jobs import QueueEntry
+
+    index = scan_tree(root, volume_id, register=False)
+    for entry in tree_dependents(index, {source_id}):
+        record = entry.record
+        if entry.archived or record.status not in WAITING_STATES or entry.id in index.unavailable:
+            continue
+        slot = db.get(QueueEntry, entry.id)
+        if slot is None or slot.position is None:
+            continue
+        status, block = tree_readiness(index, record)
+        if (record.status, record.block_reason) == (status, block):
+            continue
+        now = utcnow()
+        saved = revise(record, status=status, block_reason=block, reason=block["message"] if block else None,
+                       updated_at=now, status_changed_at=now)
+        save_record(root, f"{entry.path}/{JOB_RECORD}", saved, expected_revision=record.revision)
+        db.get(Computer, slot.computer_id).queue_revision += 1

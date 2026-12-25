@@ -40,3 +40,10 @@ def two_agents(tmp_path, test_executable):
         })
         agents[-1]["work_root"].mkdir()
     return agents
+
+
+def systemd_targets():
+    machines = os.environ.get("ORCA_TEST_ORBSTACK_AGENTS", "").split()
+    if machines:
+        return [["orb", "-m", machine, "-u", "root"] for machine in machines]
+    return [["docker", "exec", name] for name in os.environ.get("ORCA_TEST_SYSTEMD_CONTAINERS", "").split()]

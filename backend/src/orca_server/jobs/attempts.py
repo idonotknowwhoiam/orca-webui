@@ -5,7 +5,7 @@ from sqlalchemy.orm import Session
 
 from orca_server.api.errors import ApiError
 from orca_server.auth.dependencies import require_computer_scope
-from orca_server.db import utcnow
+from orca_server.db import has_legacy_storage, utcnow
 from orca_server.files.manifests import canonical_digest
 from orca_server.files.metadata import ATTEMPT_RECORD, AgentEvent, AttemptRecord, revise, save_record
 from orca_server.files.paths import open_directory
@@ -19,6 +19,8 @@ from orca_server.models.jobs import Job, Manifest
 
 
 def get_attempt(db: Session, attempt_id: UUID, computer: Computer | None = None, lock=False) -> Attempt:
+    if not has_legacy_storage(db):
+        raise ApiError(404, "attempt_not_found", "Attempt not found")
     attempt = db.get(Attempt, attempt_id, with_for_update=lock)
     if attempt is None:
         raise ApiError(404, "attempt_not_found", "Attempt not found")

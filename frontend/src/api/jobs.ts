@@ -11,6 +11,9 @@ export interface Project {
   job_count: number
   parent_id?: string | null
   relative_path?: string | null
+  revision?: number
+  archived?: boolean
+  virtual?: boolean
 }
 export { computers, type Computer } from './computers'
 export interface DependencyItem { source_job_id: string; source_path: string; target_path: string }
@@ -19,7 +22,8 @@ export interface BlockReason { source_job_id: string; source_path: string; code:
 export interface Provenance { source_job_uuid: string; source_attempt_uuid: string; source_path: string; source_digest: string }
 export interface FileEntry { id: string; relative_path: string; size_bytes: number; sha256: string; kind: string; provenance?: Provenance }
 export interface Transfer { transfer_id: string; client_transfer_id: string; relative_path: string; size_bytes: number
-  sha256: string; committed_offset: number; state: string; published_revision: number | null }
+  sha256: string; committed_offset: number; state: string; published_revision: number | null
+  expected_revision?: number | null; filesystem?: boolean }
 export interface InputInfo { revision: number; main_input_path: string | null; frozen: boolean
   uploaded_entries: FileEntry[]; prepared_entries: FileEntry[] | null; pending_transfers: Transfer[]; dependencies: Dependency[] }
 export interface Attempt {
@@ -29,9 +33,10 @@ export interface Attempt {
 }
 export interface FinalMetric { kind: string; value: number; unit: string | null; stage: string }
 export interface Job {
-  id: string; title: string; project_id: string; project_name: string; state: string
+  id: string; title: string; project_id: string | null; project_name: string; state: string
+  relative_path?: string | null; archived?: boolean; storage_reason?: string | null
   revision: number; computer_id: string | null; main_input_path: string | null; latest_attempt_id: string | null
-  author: { id: string; username: string }; created_at: string; attempts: Attempt[]
+  author: { id: string; username: string } | null; created_at: string; attempts: Attempt[]
   queue_position: number | null; stop_pending: boolean; archived_at: string | null; dependencies: Dependency[]; block_reason: BlockReason | null
   final_metrics: FinalMetric[]; termination_reason: string | null; finalized_at: string | null; started_at: string | null; process_finished_at: string | null; elapsed_seconds: number | null
 }
@@ -80,6 +85,17 @@ export const patchDraft = (id: string, revision: number, values: Partial<Pick<Jo
   api<Job>(`/jobs/${id}/draft`, body('PATCH', { revision, ...values }))
 export const submitJob = (id: string, revision: number, computer_id: string) => api<Job>(`/jobs/${id}/submit`, body('POST', { revision, computer_id }))
 export const inputFileUrl = (id: string, entry: string) => `/api/v1/jobs/${id}/input/files/${entry}`
+
+export const inputPathUrl = (id: string, path: string) => `/api/v1/jobs/${id}/input/files?relative_path=${encodeURIComponent(path)}`
+export const moveInputFile = (id: string, relative_path: string, new_relative_path: string, revision: number) =>
+  api<{ relative_path: string; revision: number }>(`/jobs/${id}/input/files`, body('PATCH', { relative_path, new_relative_path, revision }))
+export const deleteInputFile = (id: string, path: string, revision: number) =>
+  api<{ revision: number }>(`/jobs/${id}/input/files?relative_path=${encodeURIComponent(path)}`, body('DELETE', { revision }))
+export const archiveProject = (project: Project, archived: boolean) =>
+  api<Project>(`/projects/${project.id}/archive`, body('POST', { revision: project.revision, archived }))
+export const deleteProject = (project: Project) =>
+  api<void>(`/projects/${project.id}`, body('DELETE', { revision: project.revision, confirm: true }))
+export const treeDownloadUrl = (kind: 'jobs' | 'projects', id: string) => `/api/v1/${kind}/${id}/download`
 
 export const retryJob = (job: Job) => api<Job>(`/jobs/${job.id}/retry`, body('POST', { revision: job.revision }))
 

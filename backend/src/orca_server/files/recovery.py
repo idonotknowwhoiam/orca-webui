@@ -9,9 +9,9 @@ from pydantic import AwareDatetime
 from sqlalchemy import select
 
 from orca_server.api.errors import ApiError
-from orca_server.db import lock_jobs, queue_lock, tree_lock
+from orca_server.db import has_legacy_storage, lock_jobs, queue_lock, tree_lock
 from orca_server.files.logs import log_object_id
-from orca_server.files.metadata import MetadataError, Record, RelativePath, Sha256, read_record, revise, save_record
+from orca_server.files.metadata import JobRecord, MetadataError, ProjectRecord, Record, RelativePath, Sha256, read_record, revise, save_record
 from orca_server.files.paths import PathError, open_directory, open_regular_at
 from orca_server.files.storage import Storage, move_noreplace, sha256_stream
 from orca_server.files.volume import open_volume
@@ -33,6 +33,8 @@ class Operation(Record):
     # For files hash the bytes. For directories hash the identifying record inside.
     record_name: Literal[".orca-project.json", ".orca-job.json", ".orca-attempt.json"] | None = None
     sha256: Sha256
+    metadata_path: RelativePath | None = None
+    metadata_update: JobRecord | ProjectRecord | None = None
     stage: Literal["planned", "moved", "conflict"] = "planned"
     reason: str | None = None
 
@@ -84,7 +86,7 @@ def apply_move(root: Path, operation: Operation) -> Operation:
         destination = _entry_digest(root, operation.destination, operation.record_name)
         if operation.stage == "planned" and source == operation.sha256 and destination is None:
             move_noreplace(root, operation.source, operation.destination)
-        elif source is not None or destination != operation.sha256:
+        elif source is not None or not _matches_destination(root, operation, destination):
             raise MetadataError("The source or destination differs from the saved intent")
         else:
             parents = {path.rpartition("/")[0] for path in (operation.source, operation.destination)}
@@ -100,32 +102,60 @@ def apply_move(root: Path, operation: Operation) -> Operation:
     return updated
 
 
+def _matches_destination(root: Path, operation: Operation, digest: str | None) -> bool:
+    if digest == operation.sha256:
+        return True
+    if operation.stage != "moved" or operation.metadata_update is None or operation.record_name is None:
+        return False
+    return read_record(root, operation.metadata_path, type(operation.metadata_update)) == operation.metadata_update
+
+
+def confirm_move(db, root: Path, operation: Operation) -> Operation:
+    receipt = db.get(OperationReceipt, operation.id)
+    if receipt is not None:
+        if receipt.volume_id != operation.volume_id or receipt.kind != operation.kind or operation.stage != "moved":
+            raise MetadataError(f"Operation receipt conflicts with {operation.path}")
+        return operation
+    operation = apply_move(root, operation)
+    if operation.stage == "moved" and operation.metadata_update is not None:
+        update = operation.metadata_update
+        current = read_record(root, operation.metadata_path, type(update))
+        if current != update:
+            save_record(root, operation.metadata_path, update, expected_revision=operation.expected_revisions[update.id])
+    return operation
+
+
+def acknowledge_move(db, operation: Operation, confirm) -> None:
+    if operation.stage != "moved" or db.get(OperationReceipt, operation.id) is not None:
+        return
+    queue_lock(db)
+    confirm(db, operation)
+    db.add(OperationReceipt(id=operation.id, volume_id=operation.volume_id, kind=operation.kind))
+
+
+def clear_move(root: Path, operation: Operation) -> None:
+    with open_directory(root, ".ops") as directory:
+        try:
+            os.unlink(f"{operation.id}.json", dir_fd=directory)
+        except FileNotFoundError:
+            pass
+        os.fsync(directory)
+
+
 def resume_move(sessions, root: Path, operation: Operation, confirm) -> Operation:
     """Keep the move intent until the DB-side acknowledgement has committed."""
-    operation_id = operation.id
     with sessions.begin() as db:
         tree_lock(db)
         lock_jobs(db, operation.entity_ids)
         open_volume(root, expected_id=operation.volume_id)
         operation = read_record(root, operation.path, Operation)
-        receipt = db.get(OperationReceipt, operation_id)
-        if receipt is None:
-            operation = apply_move(root, operation)
-            if operation.stage == "conflict":
-                return operation
-            queue_lock(db)
-            confirm(db, operation)
-            db.add(OperationReceipt(id=operation_id, volume_id=operation.volume_id, kind=operation.kind))
-        elif receipt.volume_id != operation.volume_id or receipt.kind != operation.kind or operation.stage != "moved":
-            raise MetadataError(f"Operation receipt conflicts with {operation.path}")
+        operation = confirm_move(db, root, operation)
+        if operation.stage == "conflict":
+            return operation
+        acknowledge_move(db, operation, confirm)
     with sessions.begin() as db:
         tree_lock(db)
-        with open_directory(root, ".ops") as directory:
-            try:
-                os.unlink(f"{operation_id}.json", dir_fd=directory)
-            except FileNotFoundError:
-                pass
-            os.fsync(directory)
+        clear_move(root, operation)
     return operation
 
 
@@ -133,7 +163,7 @@ def reconcile_moves(sessions, root: Path, volume_id: UUID) -> dict[UUID, str]:
     conflicts = {}
     for operation in read_operations(root, volume_id):
         # Other operations have their own confirmation rules and must supply a handler.
-        if operation.kind != "relocate_record" or operation.record_name is None:
+        if operation.kind not in {"relocate_record", "rename_draft", "move_input", "delete_input", "delete_tree", "archive_tree"}:
             message = "No recovery handler for this move"
         else:
             try:
@@ -155,12 +185,17 @@ def _confirm_relocation(db, operation: Operation) -> None:
                                                    column.in_(operation.entity_ids)))
         for reference in references:
             if reference.last_path == operation.source or reference.last_path.startswith(f"{operation.source}/"):
-                reference.last_path = operation.destination + reference.last_path[len(operation.source):]
+                if operation.kind == "delete_tree":
+                    db.delete(reference)
+                else:
+                    reference.last_path = operation.destination + reference.last_path[len(operation.source):]
 
 
 def reconcile_storage(sessions, storage: Storage) -> int:
     failures = 0
     with sessions.begin() as db:
+        if not has_legacy_storage(db):
+            return 0
         transfer_ids = list(db.scalars(select(FileTransfer.id)))
         streams = list(db.execute(select(LogStream.attempt_id, LogStream.channel)))
         blob_ids = list(db.scalars(select(FileBlob.id).where(FileBlob.state == 'committed')))

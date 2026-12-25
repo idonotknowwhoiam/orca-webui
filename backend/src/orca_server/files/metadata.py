@@ -45,6 +45,7 @@ class Author(RecordModel):
 
 class ProjectRecord(Record):
     description: str | None = None
+    archived_parent_id: UUID | None = None
     author: Author | None = None
     created_at: AwareDatetime
 
@@ -54,6 +55,7 @@ class DependencyRecord(RecordModel):
     source_job_id: UUID
     source_path: RelativePath
     target_path: InputPath
+    declared_target_path: str | None = None
     result_id: UUID | None = None
 
 
@@ -100,6 +102,7 @@ class JobRecord(Record):
     updated_at: AwareDatetime
     status: Literal[*JOB_STATES] = "draft"
     reason: str | None = None
+    block_reason: dict | None = None
     status_changed_at: AwareDatetime
     main_input_path: InputPath | None = None
     project_id: UUID | None = None
@@ -143,14 +146,19 @@ class AttemptRecord(Record):
     maxcore_mib: int | None = Field(default=None, gt=0)
     memory_budget_mib: int | None = Field(default=None, gt=0)
     executed_input_sha256: Sha256 | None = None
+    authorization_id: UUID | None = None
     exit_code: int | None = None
     signal: int | None = None
     termination_reason: str | None = None
     technical_status: str | None = None
     checks: tuple[dict, ...] = ()
+    final_metrics: tuple[dict, ...] = ()
     events: tuple[AgentEvent, ...] = ()
     prepared_manifest_id: UUID
     result_manifest_id: UUID | None = None
+    result_manifest_digest: Sha256 | None = None
+    declared_entries: tuple[dict, ...] = ()
+    inventory_diagnostics: tuple[dict, ...] = ()
     files: tuple[ResultFile, ...] = ()
     receipt: dict | None = None
 

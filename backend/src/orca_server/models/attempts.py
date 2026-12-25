@@ -108,3 +108,4 @@ class Reservation(Base):
     last_event_digest: Mapped[str | None] = mapped_column(String(64))
     stdout_offset: Mapped[int] = mapped_column(BigInteger, default=0)
     stderr_offset: Mapped[int] = mapped_column(BigInteger, default=0)
+    result_offsets: Mapped[dict] = mapped_column(JSONB, default=dict)

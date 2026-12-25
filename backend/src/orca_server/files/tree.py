@@ -90,7 +90,7 @@ def create_directory_record(root: Path, path: str, record: ProjectRecord | JobRe
             os.fsync(directory)
 
 
-def _read_or_register(root: Path, path: str, parent_id: UUID | None, volume_id: UUID) -> TreeEntry:
+def _read_or_register(root: Path, path: str, parent_id: UUID | None, volume_id: UUID, register: bool) -> TreeEntry:
     with open_directory(root, path) as directory:
         names = set(os.listdir(directory))
         record_names = {PROJECT_RECORD, JOB_RECORD, ATTEMPT_RECORD}
@@ -103,7 +103,7 @@ def _read_or_register(root: Path, path: str, parent_id: UUID | None, volume_id: 
             record = read_record(root, f"{path}/{PROJECT_RECORD}", ProjectRecord)
         elif JOB_RECORD in records:
             record = read_record(root, f"{path}/{JOB_RECORD}", JobRecord)
-        elif path.startswith("archive/"):
+        elif not register or path.startswith("archive/"):
             # A directory used solely to reach archived descendants has no metadata.
             return TreeEntry(uuid5(volume_id, path), path, parent_id, None)
         else:
@@ -146,7 +146,7 @@ def _attempt_paths(root: Path, job: TreeEntry):
     yield from _directories(root, f"{job.path}/attempts")
 
 
-def scan_tree(root: Path, volume_id: UUID, *, known_paths: dict[UUID, str] | None = None) -> TreeIndex:
+def scan_tree(root: Path, volume_id: UUID, *, known_paths: dict[UUID, str] | None = None, register=True) -> TreeIndex:
     """Refresh while holding the tree lock; known paths include DB references."""
     open_volume(root, expected_id=volume_id)
     found = defaultdict(list)
@@ -156,7 +156,7 @@ def scan_tree(root: Path, volume_id: UUID, *, known_paths: dict[UUID, str] | Non
     while pending:
         path, parent_id = pending.pop()
         try:
-            entry = _read_or_register(root, path, parent_id, volume_id)
+            entry = _read_or_register(root, path, parent_id, volume_id, register)
             found[entry.id].append(entry)
             if isinstance(entry.record, JobRecord):
                 for attempt_path in _attempt_paths(root, entry):

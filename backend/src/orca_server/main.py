@@ -17,12 +17,13 @@ from orca_server.config import ConfigError, Settings, load_settings
 from orca_server.db import bind_volume, create_db_engine, session_factory
 from orca_server.files.metadata import MetadataError
 from orca_server.files.recovery import reconcile_moves, reconcile_storage
-from orca_server.files.cleanup import collect_garbage, cleanup_abandoned
+from orca_server.files.cleanup import collect_garbage, cleanup_abandoned, cleanup_trash
 from orca_server.files.storage import Storage
 from orca_server.files.tree import refresh_tree
 from orca_server.files.volume import VolumeError, open_volume
 from orca_server.jobs.dispatch import recover_reservations
 from orca_server.jobs.queue import recover_submissions
+from orca_server.jobs.tree_agent import recover_receipts
 from orca_server.monitoring.ingest import recover_progress
 
 logger = logging.getLogger(__name__)
@@ -47,6 +48,7 @@ def create_app(settings: Settings | None = None, static_root: Path | None = None
                 app.state.file_operation_diagnostics = recover_submissions(app.state.sessions, storage.root, marker.id)
                 app.state.file_operation_diagnostics.update(recover_reservations(app.state.sessions, storage.root, marker.id))
                 app.state.file_operation_diagnostics.update(reconcile_moves(app.state.sessions, storage.root, marker.id))
+                recover_receipts(app.state.sessions, storage.root, marker.id)
                 with app.state.sessions.begin() as db:
                     app.state.file_tree = refresh_tree(db, storage.root, marker.id)
                 app.state.volume_id = marker.id
@@ -55,6 +57,7 @@ def create_app(settings: Settings | None = None, static_root: Path | None = None
                     recover_progress(app.state.sessions, storage)
                     collect_garbage(app.state.sessions, storage)
                     cleanup_abandoned(app.state.sessions, storage)
+                    cleanup_trash(app.state.sessions, storage.root, marker.id)
             except (MetadataError, VolumeError) as exc:
                 logger.error("Storage volume rejected: %s", exc)
         except (ConfigError, SQLAlchemyError, OSError):
@@ -76,6 +79,7 @@ def create_app(settings: Settings | None = None, static_root: Path | None = None
                         await asyncio.to_thread(recover_progress, app.state.sessions, storage)
                         await asyncio.to_thread(collect_garbage, app.state.sessions, storage)
                         await asyncio.to_thread(cleanup_abandoned, app.state.sessions, storage)
+                        await asyncio.to_thread(cleanup_trash, app.state.sessions, storage.root, app.state.volume_id)
                     except (SQLAlchemyError, OSError, VolumeError):
                         logger.warning("Deferred progress recovery failed")
 

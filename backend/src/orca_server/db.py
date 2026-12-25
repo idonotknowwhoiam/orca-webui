@@ -6,7 +6,7 @@ from uuid import UUID
 
 from alembic import command
 from alembic.config import Config
-from sqlalchemy import create_engine, text
+from sqlalchemy import create_engine, inspect, text
 from sqlalchemy.orm import Session, sessionmaker
 
 from orca_server.config import Settings
@@ -24,7 +24,11 @@ def create_db_engine(settings: Settings):
 
 
 def session_factory(engine) -> sessionmaker[Session]:
-    return sessionmaker(bind=engine, expire_on_commit=False)
+    return sessionmaker(bind=engine, expire_on_commit=False, info={"legacy_storage": inspect(engine).has_table("jobs")})
+
+
+def has_legacy_storage(db: Session) -> bool:
+    return db.info.get("legacy_storage", True)
 
 
 def queue_lock(db: Session) -> None:

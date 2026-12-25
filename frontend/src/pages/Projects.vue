@@ -4,11 +4,13 @@ import Button from 'primevue/button'
 import Dialog from 'primevue/dialog'
 import InputText from 'primevue/inputtext'
 import Textarea from 'primevue/textarea'
-import { createProject, projects, type Project } from '../api/jobs'
+import { archiveProject, createProject, deleteProject, projects, type Project } from '../api/jobs'
 import { errorMessage } from '../api/client'
+import TreeDownload from '../components/TreeDownload.vue'
 
 const rows = ref<Project[]>([])
 const creating = ref(false)
+const archived = ref(false)
 const name = ref('')
 const description = ref('')
 const error = ref('')
@@ -28,6 +30,7 @@ async function refresh() {
   try {
     const query = new URLSearchParams({ limit: '25' })
     if (parent.value) query.set('parent_id', parent.value.id)
+    if (archived.value) query.set('archived', 'true')
     if (search.value) query.set('search', search.value)
     if (cursor.value) query.set('cursor', cursor.value)
     const result = await projects(query, current.signal)
@@ -52,6 +55,23 @@ function openAncestor(depth: number) {
   search.value = ''
   resetPagination()
   void refresh()
+}
+function switchArea(value: boolean) {
+  archived.value = value
+  openAncestor(0)
+}
+async function archive(project: Project) {
+  busy.value = true
+  try { await archiveProject(project, !archived.value); await refresh() }
+  catch (cause) { error.value = errorMessage(cause) }
+  finally { busy.value = false }
+}
+async function remove(project: Project) {
+  if (!confirm(`Удалить ${project.relative_path} со всеми расчётами, файлами и подпроектами?`)) return
+  busy.value = true
+  try { await deleteProject(project); await refresh() }
+  catch (cause) { error.value = errorMessage(cause) }
+  finally { busy.value = false }
 }
 function updateSearch(value: string | undefined) {
   search.value = value ?? ''
@@ -84,8 +104,12 @@ onBeforeUnmount(() => {
 <template>
   <header class="page-header page-heading">
     <h1>Проекты</h1>
-    <Button label="Создать проект" @click="creating = true" />
+    <Button v-if="!archived" label="Создать проект" @click="creating = true" />
   </header>
+  <nav aria-label="Область проектов">
+    <Button label="Рабочие" text :disabled="!archived" @click="switchArea(false)" />
+    <Button label="Архив" text :disabled="archived" @click="switchArea(true)" />
+  </nav>
   <nav v-if="parent" aria-label="Путь проекта">
     <Button label="Все проекты" text @click="openAncestor(0)" />
     <Button v-for="(project, index) in ancestors" :key="project.id" :label="project.name" text
@@ -98,10 +122,15 @@ onBeforeUnmount(() => {
   <div v-if="!rows.length" class="empty-state">{{ search ? 'Проекты не найдены.' : 'Создайте проект для организации расчётов.' }}</div>
   <div v-else class="project-grid">
     <article v-for="project in rows" :key="project.id" class="panel project-card">
-      <RouterLink :to="{ path: '/jobs', query: { project: project.id } }"><h2>{{ project.name }}</h2></RouterLink>
+      <RouterLink :to="{ path: '/jobs', query: { project: project.id, view: archived ? 'archived' : undefined } }"><h2>{{ project.name }}</h2></RouterLink>
       <p v-if="project.description">{{ project.description }}</p>
       <span class="muted">{{ project.job_count }} расчётов</span>
       <Button v-if="project.relative_path" label="Подпроекты" :aria-label="'Подпроекты ' + project.name" text @click="openProject(project)" />
+      <template v-if="project.relative_path">
+        <TreeDownload kind="projects" :id="project.id" @error="error = $event">Скачать</TreeDownload>
+        <Button v-if="!project.virtual" :label="archived ? 'Вернуть' : 'Архивировать'" text :disabled="busy" @click="archive(project)" />
+        <Button v-if="!project.virtual" label="Удалить" severity="danger" text :disabled="busy" @click="remove(project)" />
+      </template>
     </article>
   </div>
   <div v-if="nextCursor || previous.length" class="page-heading"><Button label="Назад" severity="secondary" :disabled="!previous.length" @click="prevPage" /><span class="muted">Страница {{ previous.length + 1 }}</span><Button label="Далее" :disabled="!nextCursor" severity="secondary" @click="nextPage" /></div>

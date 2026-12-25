@@ -5,15 +5,15 @@ from sqlalchemy import select, func
 from sqlalchemy.orm import Session
 
 from orca_server.api.errors import ApiError
-from orca_server.db import utcnow
+from orca_server.db import has_legacy_storage, utcnow
 from orca_server.files.manifests import entries, entry_info
-from orca_server.files.metadata import Author, HistoryEntry, JobRecord, ProjectRecord
-from orca_server.files.paths import PathError, canonical_path, tree_component
+from orca_server.files.metadata import JOB_RECORD, Author, HistoryEntry, JobRecord, ProjectRecord, revise, save_record
+from orca_server.files.paths import PathError, canonical_path, input_path, open_regular, tree_component
 from orca_server.files.tree import TreeEntry, TreeIndex, create_directory_record
 from orca_server.jobs.audit import audit
 from orca_server.models.identity import Computer, User
 from orca_server.models.attempts import Attempt
-from orca_server.models.jobs import Job, Project, Manifest
+from orca_server.models.jobs import Job, Project, Manifest, QueueEntry
 from orca_server.models.storage import FileTransfer
 
 
@@ -54,7 +54,50 @@ def create_tree_draft(root: Path, index: TreeIndex, user: User, project_id: UUID
     return TreeEntry(record.id, path, project_id, record)
 
 
+def patch_tree_draft(db: Session, root: Path, volume_id: UUID, entry: TreeEntry, user: User,
+                     revision: int, updates: dict) -> JobRecord:
+    job = entry.record
+    if job.status != "draft" or entry.archived or job.revision != revision:
+        raise ApiError(409, "job_conflict", "Job is frozen or its revision changed", {"revision": job.revision})
+    if updates.get("title", entry.name) != entry.name:
+        raise ApiError(409, "rename_unavailable", "This edit cannot change the calculation folder name")
+    changes = {}
+    if "main_input_path" in updates:
+        from orca_server.jobs.dependencies import retarget_dependencies
+
+        main = updates["main_input_path"]
+        if main is not None:
+            try:
+                if not input_path(main).lower().endswith(".inp"):
+                    raise PathError("Select an .inp file")
+                with open_regular(root, f"{entry.path}/{main}"):
+                    pass
+            except PathError as exc:
+                raise ApiError(422, "invalid_input", str(exc)) from exc
+        changes["main_input_path"] = main
+        changes["dependencies"] = retarget_dependencies(root, entry, main, job.dependencies)
+    if "computer_id" in updates:
+        computer_id = updates["computer_id"]
+        current = db.get(QueueEntry, job.id)
+        if computer_id is None and current is not None:
+            db.delete(current)
+        if computer_id is not None:
+            validate_computer(db, computer_id)
+            if current is None:
+                db.add(QueueEntry(job_id=job.id, volume_id=volume_id, computer_id=computer_id, last_path=entry.path))
+            else:
+                current.computer_id = computer_id
+    now = utcnow()
+    updated = revise(job, **changes, updated_at=now, history=(*job.history, HistoryEntry(
+        action="edit_draft", at=now, actor=Author(id=user.id, username=user.username), details={"fields": sorted(updates)},
+    )))
+    save_record(root, f"{entry.path}/{JOB_RECORD}", updated, expected_revision=revision)
+    return updated
+
+
 def get_project(db: Session, project_id: UUID) -> Project:
+    if not has_legacy_storage(db):
+        raise ApiError(404, "project_not_found", "Project not found")
     project = db.get(Project, project_id)
     if project is None:
         raise ApiError(404, "project_not_found", "Project not found")
@@ -62,6 +105,8 @@ def get_project(db: Session, project_id: UUID) -> Project:
 
 
 def get_job(db: Session, job_id: UUID, lock=False) -> Job:
+    if not has_legacy_storage(db):
+        raise ApiError(404, "job_not_found", "Job not found")
     job = db.get(Job, job_id, with_for_update=lock)
     if job is None:
         raise ApiError(404, "job_not_found", "Job not found")

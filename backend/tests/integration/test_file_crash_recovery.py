@@ -8,12 +8,14 @@ from orca_server.main import create_app
 from test_draft_contract import authenticated, begin, chunk, create_draft
 
 
+pytestmark = pytest.mark.legacy_storage
+
 def test_restart_discards_only_uncommitted_tail_and_replays_renamed_blob(migrated, api_client):
     storage = Storage(migrated.server.file_root)
     content = b'confirmed prefix and suffix'
     with api_client(create_app(migrated)) as client:
         headers = authenticated(client)
-        job = create_draft(client, headers)
+        job = create_draft(client, headers, legacy=True)
         transfer = begin(client, headers, job, 'source.inp', content)
         object_id = UUID(transfer.split('/')[-1])
         assert chunk(client, headers, transfer, content[:9], 0).status_code == 200
@@ -39,7 +41,7 @@ def test_restart_diagnoses_missing_confirmed_bytes_without_recreating(migrated, 
     storage = Storage(migrated.server.file_root)
     with api_client(create_app(migrated)) as client:
         headers = authenticated(client)
-        job = create_draft(client, headers)
+        job = create_draft(client, headers, legacy=True)
         transfer = begin(client, headers, job, 'source.inp', b'complete')
         assert chunk(client, headers, transfer, b'complete', 0).status_code == 200
         path = storage.part_path(UUID(transfer.split('/')[-1]))
@@ -93,7 +95,7 @@ def test_disk_full_does_not_advance_durable_cursor(migrated, api_client, monkeyp
     content = b'first-second-third'
     with api_client(create_app(migrated)) as client:
         headers = authenticated(client)
-        job = create_draft(client, headers)
+        job = create_draft(client, headers, legacy=True)
         transfer = begin(client, headers, job, 'data.bin', content)
         assert chunk(client, headers, transfer, content[:5], 0).status_code == 200
         normal_append = Storage.append
@@ -268,5 +270,6 @@ def test_restart_completes_reservation_without_creating_a_second_attempt(migrate
             reservation = db.scalar(select(Reservation))
             assert reservation is not None and reservation.job_id == job.id
             assert restarted.state.file_tree.get(reservation.attempt_id).name == "001"
-        assert dispatch.reserve_tree_job(restarted.state.sessions, root, volume_id, computer_id, installation, {}) is None
+        replay = dispatch.reserve_tree_job(restarted.state.sessions, root, volume_id, computer_id, installation, {})
+        assert replay["attempt_id"] == reservation.attempt_id
         assert [item.name for item in (path / "attempts").iterdir()] == ["001"]

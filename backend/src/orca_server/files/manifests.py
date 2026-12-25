@@ -141,9 +141,9 @@ def prepare_input_files(root: Path, job_path: str, record: JobRecord, index) -> 
     except FileNotFoundError:
         plan = _plan_preparation(root, job_path, record, index)
         save_record(root, path, plan)
-    if (plan.job_id, plan.job_path, plan.job_revision, plan.manifest.id) != (
-        record.id, job_path, record.revision, record.manifest.id,
-    ):
+    if ((plan.job_id, plan.job_path, plan.manifest.id) != (record.id, job_path, record.manifest.id)
+        or plan.job_revision > record.revision
+        or tuple(file for file in plan.manifest.files if not file.source) != record.manifest.files):
         raise ApiError(409, "preparation_conflict", "Saved preparation refers to a different calculation revision")
     for file in plan.manifest.files:
         source = file.source
