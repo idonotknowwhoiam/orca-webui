@@ -1,5 +1,6 @@
 """Dependency graph and readiness. Mutations run under the scheduler lock."""
 from collections import defaultdict
+from dataclasses import dataclass
 from uuid import UUID
 
 from sqlalchemy import delete, select
@@ -7,12 +8,58 @@ from sqlalchemy.orm import Session
 
 from orca_server.api.errors import ApiError
 from orca_server.files.manifests import entries
-from orca_server.files.paths import PathError, canonical_path, resolve_reference, validate_tree
+from orca_server.files.metadata import AttemptRecord, DependencyRecord, JobRecord, ResultFile
+from orca_server.files.paths import PathError, canonical_path, input_path, resolve_reference, validate_tree
+from orca_server.files.tree import TreeEntry, TreeIndex
 from orca_server.jobs.audit import audit
 from orca_server.models.attempts import Attempt, AttemptReceipt
 from orca_server.models.identity import Computer, User
 from orca_server.models.jobs import Dependency, Job, Manifest, ManifestEntry, TERMINAL_STATES, WAITING_STATES
 from orca_server.models.storage import FileBlob
+
+
+@dataclass(frozen=True)
+class ResolvedDependency:
+    declaration: DependencyRecord
+    attempt: TreeEntry
+    file: ResultFile
+
+
+def resolve_tree_dependency(index: TreeIndex, dependency: DependencyRecord) -> ResolvedDependency:
+    def problem(code: str, message: str):
+        return ApiError(409, code, message, {
+            "source_job_id": str(dependency.source_job_id), "source_path": dependency.source_path,
+        })
+
+    source = index.get(dependency.source_job_id)
+    if source is None or not isinstance(source.record, JobRecord):
+        raise problem("source_deleted", "The source calculation cannot be found")
+    if dependency.result_id is None:
+        if source.record.status != "succeeded":
+            code = "source_pending" if source.record.status not in TERMINAL_STATES else f"source_{source.record.status}"
+            raise problem(code, "The source calculation has no successful result")
+        attempt = index.get(source.record.latest_attempt_id) if source.record.latest_attempt_id else None
+    else:
+        attempt = next((entry for entry in index.entries.values()
+                        if isinstance(entry.record, AttemptRecord) and entry.record.job_id == source.id
+                        and entry.record.result_manifest_id == dependency.result_id), None)
+        if attempt:
+            attempt = index.get(attempt.id)
+    if (attempt is None or not isinstance(attempt.record, AttemptRecord) or attempt.record.job_id != source.id
+        or attempt.record.state != "succeeded" or attempt.record.result_manifest_id is None or attempt.record.receipt is None):
+        raise problem("source_receipt_missing", "The source calculation has no confirmed result")
+    result = next((file for file in attempt.record.files
+                   if file.relative_path == dependency.source_path and file.kind == "work_file"), None)
+    if result is None:
+        raise problem("source_file_missing", "The requested result is absent from the source inventory")
+    return ResolvedDependency(dependency, attempt, result)
+
+
+def tree_dependency_target(main_input: str, target: str) -> str:
+    try:
+        return input_path(resolve_reference(main_input, target))
+    except PathError as exc:
+        raise ApiError(422, "unsafe_path", str(exc), {"relative_path": target}) from exc
 
 
 def dependencies(db: Session, job_id: UUID) -> list[Dependency]:

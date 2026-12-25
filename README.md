@@ -49,6 +49,8 @@ flowchart LR
 Для локального запуска нужен Docker с Compose v2. Из корня проекта выполните команду.
 
 ```bash
+mkdir -p "${ORCA_FILES_DIR:-local-data/dev/files}"
+docker compose -p orca-webui-dev -f compose.yaml -f compose.dev.yaml run --rm --no-deps --build -T app python -m orca_server.files.volume init
 docker compose -p orca-webui-dev -f compose.yaml -f compose.dev.yaml up -d --build --wait app
 ```
 
@@ -73,7 +75,7 @@ sudo orca-server status
 
 Мастер попросит DNS-имя или IPv4-адрес сервера и данные первой учётной записи. Откройте WebUI по HTTPS на указанном адресе. Если выбрали внутренний TLS, экспортируйте сертификат командой `sudo orca-server ca > orca-caddy-root.crt` и настройте доверие к нему в браузере и на узлах. [Настройка HTTPS](specs/001-orca-calculation-manager/quickstart.md#1-предварительные-условия).
 
-Для ручного запуска через `docker compose up` задайте `ORCA_HOST` в `.env` как имя или IPv4-адрес без схемы и порта. Подготовьте `deploy/config.toml` с учётными записями. Другой путь к файлу можно задать через `ORCA_CONFIG`. [Ручная настройка Compose](specs/001-orca-calculation-manager/quickstart.md#ручная-настройка).
+Для ручного запуска задайте `ORCA_HOST` в `.env` как имя или IPv4-адрес без схемы и порта. Подготовьте `deploy/config.toml` с учётными записями. Другой путь к файлу можно задать через `ORCA_CONFIG`. `ORCA_FILES_DIR` указывает на каталог данных на хосте и по умолчанию равен `./local-data/files`. Создайте этот каталог и разметьте пустой том командой `docker compose run --rm --no-deps --build -T app python -m orca_server.files.volume init` перед первым `docker compose up`. [Ручная настройка Compose](specs/001-orca-calculation-manager/quickstart.md#ручная-настройка).
 
 ### Вычислительный узел
 

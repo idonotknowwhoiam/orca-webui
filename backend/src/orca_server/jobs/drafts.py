@@ -1,4 +1,5 @@
-from uuid import UUID
+from pathlib import Path
+from uuid import UUID, uuid4
 
 from sqlalchemy import select, func
 from sqlalchemy.orm import Session
@@ -6,12 +7,51 @@ from sqlalchemy.orm import Session
 from orca_server.api.errors import ApiError
 from orca_server.db import utcnow
 from orca_server.files.manifests import entries, entry_info
-from orca_server.files.paths import PathError, canonical_path
+from orca_server.files.metadata import Author, HistoryEntry, JobRecord, ProjectRecord
+from orca_server.files.paths import PathError, canonical_path, tree_component
+from orca_server.files.tree import TreeEntry, TreeIndex, create_directory_record
 from orca_server.jobs.audit import audit
 from orca_server.models.identity import Computer, User
 from orca_server.models.attempts import Attempt
 from orca_server.models.jobs import Job, Project, Manifest
 from orca_server.models.storage import FileTransfer
+
+
+def _new_folder(root: Path, parent_path: str, name: str, record: ProjectRecord | JobRecord) -> str:
+    try:
+        path = f"{parent_path}/{tree_component(name)}"
+        create_directory_record(root, path, record)
+    except PathError as exc:
+        raise ApiError(422, "invalid_folder_name", str(exc), {"name": name}) from exc
+    except FileExistsError as exc:
+        raise ApiError(409, "path_conflict", "Folder already exists", {"relative_path": path}) from exc
+    return path
+
+
+def create_tree_project(
+    root: Path, index: TreeIndex, user: User, name: str, description: str | None, parent_id: UUID | None,
+) -> TreeEntry:
+    parent = index.get(parent_id) if parent_id else None
+    if parent_id and (parent is None or parent.archived or not isinstance(parent.record, ProjectRecord)):
+        raise ApiError(409, "project_unavailable", "Select a parent in the working projects tree")
+    record = ProjectRecord(id=uuid4(), description=description, created_at=utcnow(),
+                           author=Author(id=user.id, username=user.username))
+    path = _new_folder(root, parent.path if parent else "projects", name, record)
+    return TreeEntry(record.id, path, parent_id, record)
+
+
+def create_tree_draft(root: Path, index: TreeIndex, user: User, project_id: UUID, title: str) -> TreeEntry:
+    parent = index.get(project_id)
+    if parent is None or parent.archived or not isinstance(parent.record, ProjectRecord):
+        raise ApiError(409, "project_unavailable", "Select a project in the working tree")
+    now = utcnow()
+    author = Author(id=user.id, username=user.username)
+    record = JobRecord(
+        id=uuid4(), author=author, created_at=now, updated_at=now, status_changed_at=now,
+        project_id=project_id, history=(HistoryEntry(action="create", at=now, actor=author),),
+    )
+    path = _new_folder(root, parent.path, title, record)
+    return TreeEntry(record.id, path, project_id, record)
 
 
 def get_project(db: Session, project_id: UUID) -> Project:

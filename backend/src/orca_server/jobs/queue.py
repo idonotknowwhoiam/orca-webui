@@ -1,16 +1,144 @@
-from uuid import UUID
+from contextlib import suppress
+import os
+from pathlib import Path
+from uuid import UUID, uuid4
 
 from sqlalchemy import select, func
 from sqlalchemy.orm import Session
 
 from orca_server.api.errors import ApiError
-from orca_server.files.manifests import clone_input
+from orca_server.db import lock_jobs, queue_lock, utcnow
+from orca_server.files.manifests import clone_input, verify_input_files
+from orca_server.files.metadata import Author, HistoryEntry, JOB_RECORD, JobRecord, MetadataError, Record, RelativePath, read_record, revise, save_record
+from orca_server.files.paths import open_directory
 from orca_server.files.storage import Storage
+from orca_server.files.transfers import pending_draft_uploads
+from orca_server.files.tree import refresh_tree
+from orca_server.files.volume import open_volume
 from orca_server.jobs.audit import audit
 from orca_server.jobs.drafts import job_info, pending_transfers, require_draft, touch_job, validate_computer
-from orca_server.jobs.input_validation import validate_input
+from orca_server.jobs.input_validation import freeze_input_files, validate_input
 from orca_server.models.identity import Computer, User
-from orca_server.models.jobs import Job, WAITING_STATES
+from orca_server.models.jobs import Job, OperationReceipt, QueueEntry, WAITING_STATES
+
+
+class Submission(Record):
+    volume_id: UUID
+    job_path: RelativePath
+    previous_revision: int
+    job: JobRecord
+    computer_id: UUID
+    queue_revision: int
+    position: int
+
+    @property
+    def path(self) -> str:
+        return f".ops/submit-{self.id}.json"
+
+
+def _confirm_submission(db: Session, root: Path, operation: Submission) -> None:
+    existing = db.get(OperationReceipt, operation.id)
+    if existing is not None:
+        if existing.kind != "submit" or existing.volume_id != operation.volume_id:
+            raise ApiError(409, "submission_conflict", "Submission receipt has a different identity")
+        return
+    computer = validate_computer(db, operation.computer_id)
+    check_queue_revision(computer, operation.queue_revision)
+    record_path = f"{operation.job_path}/{JOB_RECORD}"
+    current = read_record(root, record_path, JobRecord)
+    if current.id != operation.job.id or (current != operation.job and current.revision != operation.previous_revision):
+        raise ApiError(409, "submission_conflict", "The saved draft has changed since submission")
+    entry = db.get(QueueEntry, current.id)
+    if entry is not None and (entry.position is not None or entry.volume_id != operation.volume_id):
+        raise ApiError(409, "submission_conflict", "The calculation already has an active queue position")
+    if current != operation.job:
+        save_record(root, record_path, operation.job, expected_revision=operation.previous_revision)
+    if entry is None:
+        db.add(QueueEntry(job_id=current.id, volume_id=operation.volume_id, computer_id=computer.id,
+                          position=operation.position, last_path=operation.job_path))
+    else:
+        entry.computer_id = computer.id
+        entry.position = operation.position
+        entry.last_path = operation.job_path
+    computer.queue_revision += 1
+    db.add(OperationReceipt(id=operation.id, volume_id=operation.volume_id, kind="submit"))
+
+
+def _remove_submission(root: Path, operation: Submission) -> None:
+    with open_directory(root, ".ops") as directory:
+        with suppress(FileNotFoundError):
+            os.unlink(operation.path.rsplit("/", 1)[-1], dir_fd=directory)
+            os.fsync(directory)
+
+
+def submit_tree_job(sessions, root: Path, volume_id: UUID, job_id: UUID, actor: User,
+                    revision: int, computer_id: UUID) -> JobRecord:
+    from orca_server.jobs.dependencies import resolve_tree_dependency
+
+    with sessions.begin() as db:
+        index = refresh_tree(db, root, volume_id)
+        lock_jobs(db, (job_id,))
+        entry = index.get(job_id)
+        if entry is None or not isinstance(entry.record, JobRecord):
+            raise ApiError(404, "job_not_found", "Job not found")
+        job = entry.record
+        if entry.archived or job.status != "draft" or job.revision != revision:
+            raise ApiError(409, "job_conflict", "Draft changed before submission", {"revision": job.revision})
+        if pending_draft_uploads(root, job.id):
+            raise ApiError(409, "pending_transfers", "Complete or abandon pending transfers before submit")
+        manifest = freeze_input_files(root, entry.path, job)
+        state, reason = "queued", None
+        for dependency in job.dependencies:
+            try:
+                resolve_tree_dependency(index, dependency)
+            except ApiError as exc:
+                state = "waiting_dependency" if exc.code == "source_pending" else "blocked"
+                reason = f"{dependency.source_path}: {exc.message}"
+                if state == "blocked":
+                    break
+        now = utcnow()
+        updated = revise(job, manifest=manifest, status=state, reason=reason, updated_at=now, status_changed_at=now,
+                         history=(*job.history, HistoryEntry(action="submit", at=now,
+                                                            actor=Author(id=actor.id, username=actor.username),
+                                                            details={"computer_id": str(computer_id)})))
+        queue_lock(db)
+        computer = validate_computer(db, computer_id)
+        position = db.scalar(select(func.coalesce(func.max(QueueEntry.position), 0)).where(
+            QueueEntry.volume_id == volume_id, QueueEntry.computer_id == computer_id,
+        )) + 1
+        operation = Submission(id=uuid4(), volume_id=volume_id, job_path=entry.path, previous_revision=revision,
+                               job=updated, computer_id=computer_id, queue_revision=computer.queue_revision, position=position)
+        save_record(root, operation.path, operation)
+        _confirm_submission(db, root, operation)
+    _remove_submission(root, operation)
+    return updated
+
+
+def recover_submissions(sessions, root: Path, volume_id: UUID) -> dict[UUID, str]:
+    open_volume(root, expected_id=volume_id)
+    with open_directory(root, ".ops") as directory:
+        names = sorted(name for name in os.listdir(directory) if name.startswith("submit-") and name.endswith(".json"))
+    conflicts = {}
+    for name in names:
+        operation = read_record(root, f".ops/{name}", Submission)
+        if operation.volume_id != volume_id or operation.path != f".ops/{name}":
+            raise ApiError(409, "submission_conflict", f"Submission metadata conflicts with .ops/{name}")
+        try:
+            with sessions.begin() as db:
+                index = refresh_tree(db, root, volume_id)
+                lock_jobs(db, (operation.job.id,))
+                if db.get(OperationReceipt, operation.id) is None:
+                    entry = index.get(operation.job.id)
+                    if entry is None or entry.path != operation.job_path:
+                        raise MetadataError(f"Submission calculation missing from {operation.job_path}")
+                    verify_input_files(root, operation.job_path, operation.job.manifest)
+                queue_lock(db)
+                _confirm_submission(db, root, operation)
+        except (ApiError, MetadataError, OSError) as exc:
+            conflicts[operation.job.id] = exc.message if isinstance(exc, ApiError) else str(exc)
+        else:
+            _remove_submission(root, operation)
+    return conflicts
 
 
 def enqueue(db: Session, job: Job, computer_id: UUID) -> None:

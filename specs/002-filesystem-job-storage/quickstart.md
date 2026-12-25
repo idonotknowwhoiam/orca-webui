@@ -5,6 +5,8 @@
 ## 1. Запустить стенд
 
 ```bash
+mkdir -p "${ORCA_FILES_DIR:-local-data/dev/files}"
+docker compose -p orca-webui-dev -f compose.yaml -f compose.dev.yaml run --rm --no-deps --build -T app python -m orca_server.files.volume init
 docker compose -p orca-webui-dev -f compose.yaml -f compose.dev.yaml up -d --build --wait app
 curl --fail http://127.0.0.1:8000/api/v1/health/ready
 ```

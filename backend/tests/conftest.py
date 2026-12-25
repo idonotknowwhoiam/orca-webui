@@ -27,8 +27,11 @@ def database_url():
 
 @pytest.fixture
 def file_root(tmp_path):
+    from orca_server.files.volume import format_volume
+
     root = tmp_path / "files"
     root.mkdir()
+    format_volume(root)
     return root
 
 

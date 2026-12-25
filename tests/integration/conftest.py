@@ -1,7 +1,23 @@
+import os
 from pathlib import Path
 from uuid import uuid4
 
 import pytest
+
+
+@pytest.fixture
+def compose_environment(tmp_path):
+    """Keep the live tree, snapshots and Compose volumes private to each test."""
+    files = tmp_path / "files"
+    files.mkdir()
+    backups = tmp_path / "backups"
+    backups.mkdir()
+    return {
+        **os.environ,
+        "COMPOSE_PROJECT_NAME": f"orca-test-{uuid4().hex}",
+        "ORCA_FILES_DIR": str(files),
+        "ORCA_BACKUP_DIR": str(backups),
+    }
 
 
 @pytest.fixture
